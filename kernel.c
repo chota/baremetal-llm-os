@@ -14,6 +14,7 @@
 #include "transformer.h"
 #include "tokenizer.h"
 #include "virtio_net.h"
+#include "moe.h"
 
 // QEMU virt PL011 UART0 base address
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
@@ -236,7 +237,40 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, layer0, benchlayers, forward, netping, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, layer0, benchlayers, forward, netping, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "route")) {
+        uint64_t blk = virtio_find_blk();
+        if (!blk || virtio_blk_init(blk) != 0) {
+            uart_puts("No virtio-blk model disk ready.\n");
+            return;
+        }
+        static uint8_t hdr_buf[262144] __attribute__((aligned(16)));
+        if (virtio_blk_read_sector(0, hdr_buf) != 0) return;
+        uint64_t json_len = 0;
+        if (neutrino_check_header(hdr_buf, &json_len) != 0 || json_len + 16 > sizeof(hdr_buf)) return;
+        uint64_t nsec = (16 + json_len + 511) / 512;
+        for (uint64_t s = 1; s < nsec; s++) {
+            if (virtio_blk_read_sector(s, hdr_buf + s * 512) != 0) return;
+        }
+        uint64_t off = 0, nb = 0;
+        if (neutrino_find_tensor(hdr_buf, "router_bias", &off, &nb) != 0) {
+            uart_puts("router_bias not found.\n");
+            return;
+        }
+        /* Stream L00's 128 float32 biases (512 bytes = 1 sector) */
+        static uint8_t rb_sec[512] __attribute__((aligned(16)));
+        if (virtio_blk_read_sector(off / 512, rb_sec) != 0) return;
+        const float *bias = (const float *)rb_sec;
+        uint32_t top_idx[4];
+        float top_val[4];
+        moe_topk(bias, MOE_NUM_EXPERTS, 4, top_idx, top_val);
+        uart_puts("L00 real router_bias top-4 experts: ");
+        for (int i = 0; i < 4; i++) {
+            uart_putc('#');
+            uart_put_dec(top_idx[i]);
+            if (i < 3) uart_puts(", ");
+        }
+        uart_putc('\n');
     } else if (streq(cmd, "layers")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {
