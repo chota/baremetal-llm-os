@@ -240,7 +240,32 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, infer, layer0, benchlayers, forward, netping, ping, jit, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, infer, layer0, benchlayers, forward, netping, ping, http, jit, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "http")) {
+        uint64_t vnet = virtio_find_net();
+        if (!vnet) { uart_puts("No virtio-net NIC.\n"); return; }
+        uint8_t src_mac[6], gw_mac[6];
+        virtio_net_read_mac(vnet, src_mac);
+        if (virtio_net_init(vnet) != 0) { uart_puts("NIC init failed.\n"); return; }
+        if (virtio_net_send_arp(src_mac) != 0 || virtio_net_recv_arp_reply(gw_mac) != 0) {
+            uart_puts("ARP failed.\n");
+            return;
+        }
+        uint8_t src_ip[4] = { 10, 0, 2, 15 };
+        uint8_t dst_ip[4] = { 10, 0, 2, 2 };
+        static uint8_t resp[256];
+        int n = net_tcp_http_get(src_mac, gw_mac, src_ip, dst_ip, 8080, "/", resp, sizeof(resp));
+        if (n > 0) {
+            uart_puts("HTTP GET OK (");
+            uart_put_dec((uint64_t)n);
+            uart_puts(" B):\n");
+            uart_puts((const char *)resp);
+            uart_putc('\n');
+        } else {
+            uart_puts("HTTP GET failed (rc=");
+            uart_put_dec((uint64_t)(-n));
+            uart_puts(")\n");
+        }
     } else if (streq(cmd, "infer")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {

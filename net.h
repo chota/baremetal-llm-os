@@ -162,4 +162,88 @@ static inline int net_send_tcp(const uint8_t src_mac[6], const uint8_t dst_mac[6
     return virtio_net_send_raw(14u + ip_len);
 }
 
+/*
+ * Minimal TCP 3-way handshake + HTTP/1.0 GET over virtio_net.h.
+ * Returns number of response bytes copied into `out_buf`, or negative on error.
+ */
+static inline int net_tcp_http_get(const uint8_t src_mac[6], const uint8_t dst_mac[6],
+                                   const uint8_t src_ip[4], const uint8_t dst_ip[4],
+                                   uint16_t dport, const char *path,
+                                   uint8_t *out_buf, uint32_t out_cap) {
+    uint16_t sport = 42424u;
+    uint32_t seq   = 0x1000u;
+    uint32_t ack   = 0u;
+
+    /* 1. Send SYN (0x02) */
+    virtio_net_repost_rx();
+    if (net_send_tcp(src_mac, dst_mac, src_ip, dst_ip, sport, dport, seq, 0, 0x02, (const uint8_t *)0, 0) != 0) {
+        return -1;
+    }
+
+    /* 2. Wait for SYN-ACK (0x12) */
+    int got_synack = 0;
+    for (uint32_t spins = 0; spins < 5000000u; spins++) {
+        if (VNET_RX_USED->idx != g_vnet_rx_last_used) {
+            g_vnet_rx_last_used = VNET_RX_USED->idx;
+            const uint8_t *re = g_vnet_rxbuf + VNET_HDR_LEN;
+            if (re[12] == 0x08 && re[13] == 0x00 && re[14 + 9] == 6) {
+                const uint8_t *rt = re + 14 + 20;
+                uint8_t flags = rt[13];
+                if ((flags & 0x12) == 0x12) {
+                    uint32_t srv_seq = ((uint32_t)rt[4] << 24) | ((uint32_t)rt[5] << 16) |
+                                       ((uint32_t)rt[6] << 8)  | (uint32_t)rt[7];
+                    ack = srv_seq + 1u;
+                    seq += 1u;
+                    got_synack = 1;
+                    break;
+                }
+            }
+            virtio_net_repost_rx();
+        }
+    }
+    if (!got_synack) return -2;
+
+    /* 3. Send ACK (0x10) */
+    virtio_net_repost_rx();
+    if (net_send_tcp(src_mac, dst_mac, src_ip, dst_ip, sport, dport, seq, ack, 0x10, (const uint8_t *)0, 0) != 0) {
+        return -3;
+    }
+
+    /* 4. Build and send HTTP/1.0 GET request */
+    uint8_t req[96];
+    uint16_t rlen = 0;
+    const char *p1 = "GET ";
+    while (*p1) req[rlen++] = (uint8_t)*p1++;
+    while (*path && rlen < 60) req[rlen++] = (uint8_t)*path++;
+    const char *p2 = " HTTP/1.0\r\nHost: 10.0.2.2\r\n\r\n";
+    while (*p2 && rlen < 95) req[rlen++] = (uint8_t)*p2++;
+
+    if (net_send_tcp(src_mac, dst_mac, src_ip, dst_ip, sport, dport, seq, ack, 0x18, req, rlen) != 0) {
+        return -4;
+    }
+
+    /* 5. Receive first HTTP response packet with payload */
+    for (uint32_t spins = 0; spins < 5000000u; spins++) {
+        if (VNET_RX_USED->idx != g_vnet_rx_last_used) {
+            g_vnet_rx_last_used = VNET_RX_USED->idx;
+            const uint8_t *re = g_vnet_rxbuf + VNET_HDR_LEN;
+            if (re[12] == 0x08 && re[13] == 0x00 && re[14 + 9] == 6) {
+                const uint8_t *ip = re + 14;
+                uint16_t ip_tot = (uint16_t)(((uint16_t)ip[2] << 8) | ip[3]);
+                uint16_t tcp_hdr = (uint16_t)(((ip[20 + 12] >> 4) & 0xFu) * 4u);
+                if (ip_tot > 20u + tcp_hdr) {
+                    uint32_t plen = (uint32_t)(ip_tot - 20u - tcp_hdr);
+                    if (plen > out_cap - 1u) plen = out_cap - 1u;
+                    const uint8_t *body = ip + 20u + tcp_hdr;
+                    for (uint32_t i = 0; i < plen; i++) out_buf[i] = body[i];
+                    out_buf[plen] = '\0';
+                    return (int)plen;
+                }
+            }
+            virtio_net_repost_rx();
+        }
+    }
+    return -5;
+}
+
 #endif /* NET_H */
