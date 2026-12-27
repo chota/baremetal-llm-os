@@ -24,7 +24,7 @@ A freestanding **AArch64** bare-metal OS prototype inspired by [`llm.asm`](https
 
 ## Current Scope (Honest Status)
 - **What works today:** Graphical boot, 4-core SMP, hardware discovery, cross-reboot disk persistence, bidirectional Ethernet ARP, real Neutrino-2 disk streaming & header/centroid/vocab inspection, freestanding `ops.h` & `nf4_dot_lut()`, and a single-step prototype forward pass.
-- **Not built yet:** Full multi-layer Neutrino-2 text generation, self-modifying/self-compiling kernel code, and IPv4/DNS/TCP/HTTP web browsing.
+- **Not built yet:** Full natural-language multi-layer Neutrino-2 text generation (exact Fermion MoE/conv1d/message-gate math + BPE encode/decode), on-device C compiler / self-recompiling kernel, and DNS + TLS/HTTPS + HTML rendering.
 
 ## Helping the Apple Silicon Community
 This project doubles as a tiny, single-purpose `no_std` bring-up test harness to help test early M5 hardware (`ADT`, framebuffer, SMP, timers, NVMe/USB) without dragging in a full Linux desktop:
