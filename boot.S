@@ -38,6 +38,18 @@ halt:
     wfe
     b       halt
 
+.global secondary_entry
+secondary_entry:
+    // Enable FP/SIMD (NEON) on secondary core too
+    mrs     x1, cpacr_el1
+    orr     x1, x1, #(3 << 20)
+    msr     cpacr_el1, x1
+    isb
+    // Use context_id (x0) as this core's stack top
+    mov     sp, x0
+    bl      secondary_main
+    b       halt
+
 .balign 2048
 exception_vectors:
     .rept 16

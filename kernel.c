@@ -133,15 +133,41 @@ static int streq(const char *a, const char *b) {
     return *a == *b;
 }
 
+static volatile uint32_t g_online_cores = 1;
+static uint8_t g_sec_stacks[3][4096] __attribute__((aligned(16)));
+extern void secondary_entry(void);
+
+void secondary_main(void) {
+    __asm__ volatile("dsb sy" ::: "memory");
+    __atomic_fetch_add(&g_online_cores, 1u, __ATOMIC_SEQ_CST);
+    for (;;) {
+        __asm__ volatile("wfe");
+    }
+}
+
+static void wake_secondary_cores(void) {
+    static int woken = 0;
+    if (woken) return;
+    woken = 1;
+    for (uint64_t cpu = 1; cpu < 4; cpu++) {
+        uint64_t sp = (uint64_t)&g_sec_stacks[cpu - 1][4096];
+        (void)psci_cpu_on(cpu, (uint64_t)secondary_entry, sp);
+    }
+    for (volatile uint32_t i = 0; i < 50000u; i++) {}
+}
+
 static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
         uart_puts("Commands: help, info, store, arena, cores, model, tensors, peek, nf4, ops, halt\n");
     } else if (streq(cmd, "cores")) {
-        uart_puts("Active CPU MPIDR: ");
+        wake_secondary_cores();
+        uart_puts("Online CPUs: ");
+        uart_put_dec(g_online_cores);
+        uart_puts(" (primary MPIDR=");
         uart_put_dec(read_mpidr());
-        uart_puts(" | PSCI_CPU_ON ready\n");
+        uart_puts(")\n");
     } else if (streq(cmd, "arena")) {
         uart_puts("Arena @ 0x4B000000 | used: ");
         uart_put_dec(g_arena.used);
