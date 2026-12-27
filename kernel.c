@@ -634,7 +634,7 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     }
 }
 
-void kmain(void) {
+void kmain(uint64_t boot_args_ptr) {
     volatile store_header_t *store = (volatile store_header_t *)QEMU_STORE_BASE;
     int store_status = store_init(store, QEMU_STORE_SIZE);
     arena_init(&g_arena, QEMU_ARENA_BASE, QEMU_ARENA_SIZE);
@@ -646,8 +646,20 @@ void kmain(void) {
         .uart_base  = 0x09000000ULL,
         .store_base = QEMU_STORE_BASE,
         .store_size = QEMU_STORE_SIZE,
-        .is_m1n1    = 0,
+        .is_m1n1    = (boot_args_ptr != 0),
     };
+    if (boot_args_ptr != 0) {
+        const boot_args_t *ba = (const boot_args_t *)boot_args_ptr;
+        hal.ram_base = ba->phys_base;
+        hal.ram_size = ba->mem_size;
+        hal.adt_ptr  = ba->device_tree_ptr;
+        hal.fb.base    = ba->video.base;
+        hal.fb.display = ba->video.display;
+        hal.fb.stride  = ba->video.stride;
+        hal.fb.width   = ba->video.width;
+        hal.fb.height  = ba->video.height;
+        hal.fb.depth   = ba->video.depth;
+    }
     (void)hal;
 
     uart_puts("\n");

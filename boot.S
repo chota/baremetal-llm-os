@@ -32,10 +32,41 @@ clear_bss:
     b       clear_bss
 
 enter_kernel:
+    mov     x0, xzr         // x0 = 0 on QEMU virt (no XNU boot_args)
     bl      kmain
 
 halt:
     wfe
+    b       halt
+
+/*
+ * m1n1 / XNU chainload entry point at exact binary offset 0x800.
+ * Contract: MMU disabled, x0 = physical address of boot_args_t.
+ */
+.balign 0x800
+.global m1n1_entry
+m1n1_entry:
+    // Save boot_args_t pointer (x0) in callee-saved x19
+    mov     x19, x0
+
+    // Enable FP/SIMD (NEON) at EL1
+    mrs     x1, cpacr_el1
+    orr     x1, x1, #(3 << 20)
+    msr     cpacr_el1, x1
+    isb
+
+    // Install EL1 exception vector table
+    ldr     x1, =exception_vectors
+    msr     vbar_el1, x1
+    isb
+
+    // Set up stack pointer
+    ldr     x1, =_stack_top
+    mov     sp, x1
+
+    // Jump to kmain(boot_args_t *args)
+    mov     x0, x19
+    bl      kmain
     b       halt
 
 .global secondary_entry
