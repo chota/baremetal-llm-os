@@ -474,10 +474,41 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
         dst[i] = '\0';
         store->entry_count = 1;
         store->used_bytes = sizeof(store_header_t) + i + 1;
+
+        /* Persist to sector 0 of virtio-blk os-store.img when attached */
+        int disk_ok = 0;
+        uint64_t blk = virtio_find_blk();
+        if (blk && virtio_blk_init(blk) == 0) {
+            static uint8_t sec[512] __attribute__((aligned(16)));
+            for (int z = 0; z < 512; z++) sec[z] = 0;
+            const char *magic = "LLMOS001";
+            for (int m = 0; m < 8; m++) sec[m] = (uint8_t)magic[m];
+            for (uint64_t k = 0; k < i; k++) sec[8 + k] = (uint8_t)txt[k];
+            sec[8 + i] = '\0';
+            disk_ok = (virtio_blk_write_sector(0, sec) == 0);
+        }
         uart_puts("Saved ");
         uart_put_dec(i);
-        uart_puts(" bytes to LLMOS001 store.\n");
+        uart_puts(disk_ok ? " bytes (RAM + persisted to disk).\n"
+                          : " bytes to RAM store.\n");
     } else if (streq(cmd, "load")) {
+        uint64_t blk = virtio_find_blk();
+        if (blk && virtio_blk_init(blk) == 0) {
+            static uint8_t sec[512] __attribute__((aligned(16)));
+            if (virtio_blk_read_sector(0, sec) == 0) {
+                const char *magic = "LLMOS001";
+                int match = 1;
+                for (int m = 0; m < 8; m++) {
+                    if (sec[m] != (uint8_t)magic[m]) { match = 0; break; }
+                }
+                if (match) {
+                    uart_puts("Stored (disk): ");
+                    uart_puts((const char *)(sec + 8));
+                    uart_putc('\n');
+                    return;
+                }
+            }
+        }
         if (store->entry_count == 0) {
             uart_puts("Store empty. Use 'save <text>'.\n");
         } else {
