@@ -44,6 +44,7 @@
 #define VIO_DESC_F_NEXT       1u
 #define VIO_DESC_F_WRITE      2u
 #define VIO_BLK_T_IN          0u
+#define VIO_BLK_T_OUT         1u
 #define VIO_Q_SIZE            8u
 
 typedef struct {
@@ -130,11 +131,11 @@ static inline int virtio_blk_init(uint64_t base_addr) {
     return 0;
 }
 
-static inline int virtio_blk_read_sector(uint64_t sector, uint8_t buf[512]) {
+static inline int virtio_blk_rw_sector(uint64_t sector, uint8_t buf[512], int is_write) {
     if (!g_vblk_base) return -1;
     volatile uint32_t *r = (volatile uint32_t *)g_vblk_base;
 
-    g_vblk_req.type     = VIO_BLK_T_IN;
+    g_vblk_req.type     = is_write ? VIO_BLK_T_OUT : VIO_BLK_T_IN;
     g_vblk_req.reserved = 0;
     g_vblk_req.sector   = sector;
     g_vblk_status       = 0xFF;
@@ -146,7 +147,7 @@ static inline int virtio_blk_read_sector(uint64_t sector, uint8_t buf[512]) {
 
     VBLK_DESC[1].addr  = (uint64_t)buf;
     VBLK_DESC[1].len   = 512;
-    VBLK_DESC[1].flags = VIO_DESC_F_NEXT | VIO_DESC_F_WRITE;
+    VBLK_DESC[1].flags = VIO_DESC_F_NEXT | (is_write ? 0u : VIO_DESC_F_WRITE);
     VBLK_DESC[1].next  = 2;
 
     VBLK_DESC[2].addr  = (uint64_t)&g_vblk_status;
@@ -167,6 +168,14 @@ static inline int virtio_blk_read_sector(uint64_t sector, uint8_t buf[512]) {
         }
     }
     return -3;
+}
+
+static inline int virtio_blk_read_sector(uint64_t sector, uint8_t buf[512]) {
+    return virtio_blk_rw_sector(sector, buf, 0);
+}
+
+static inline int virtio_blk_write_sector(uint64_t sector, const uint8_t buf[512]) {
+    return virtio_blk_rw_sector(sector, (uint8_t *)buf, 1);
 }
 
 #endif /* VIRTIO_BLK_H */

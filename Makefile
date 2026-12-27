@@ -1,5 +1,6 @@
 CC      := clang
 LD      := ld.lld
+OBJCOPY := /opt/homebrew/opt/llvm/bin/llvm-objcopy
 CFLAGS  := --target=aarch64-none-elf -ffreestanding -nostdlib -mstrict-align -O2 -Wall -Wextra
 MODEL   := /Users/cghota/.fermion/models/neutrino-2-draft-mac-v4.weights
 FULL_MODEL := /Users/cghota/.fermion/models/neutrino-2-mac.weights
@@ -15,6 +16,9 @@ kernel.o: kernel.c
 
 kernel.elf: boot.o kernel.o linker.ld
 	$(LD) -T linker.ld boot.o kernel.o -o $@
+
+kernel.bin: kernel.elf
+	$(OBJCOPY) -O binary $< $@
 
 disk:
 	test -f $(DISK) || truncate -s 16M $(DISK)
