@@ -16,6 +16,8 @@
 #include "virtio_net.h"
 #include "moe.h"
 #include "embed.h"
+#include "jit.h"
+#include "net.h"
 
 // QEMU virt PL011 UART0 base address
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
@@ -238,7 +240,32 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, layer0, benchlayers, forward, netping, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, layer0, benchlayers, forward, netping, ping, jit, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "jit")) {
+        jit_fn0_t f42 = jit_emit_const(42);
+        int64_t r1 = f42();
+        jit_fn2_t fadd = jit_emit_add();
+        int64_t r2 = fadd(19, 23);
+        uart_puts("JIT emit movz+ret -> ");
+        uart_put_dec((uint64_t)r1);
+        uart_puts(" | self-modify add+ret(19,23) -> ");
+        uart_put_dec((uint64_t)r2);
+        uart_puts((r1 == 42 && r2 == 42) ? " (PASS)\n" : " (FAIL)\n");
+    } else if (streq(cmd, "ping")) {
+        uint64_t vnet = virtio_find_net();
+        if (!vnet) { uart_puts("No virtio-net NIC.\n"); return; }
+        uint8_t src_mac[6], gw_mac[6];
+        virtio_net_read_mac(vnet, src_mac);
+        if (virtio_net_init(vnet) != 0) { uart_puts("NIC init failed.\n"); return; }
+        if (virtio_net_send_arp(src_mac) != 0 || virtio_net_recv_arp_reply(gw_mac) != 0) {
+            uart_puts("ARP failed.\n");
+            return;
+        }
+        uint8_t src_ip[4] = { 10, 0, 2, 15 };
+        uint8_t dst_ip[4] = { 10, 0, 2, 2 };
+        int rc = net_icmp_ping(src_mac, gw_mac, src_ip, dst_ip, 1);
+        uart_puts(rc == 0 ? "ICMP Echo Reply from 10.0.2.2 OK!\n"
+                          : "ICMP ping timed out.\n");
     } else if (streq(cmd, "embed")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {
