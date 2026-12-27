@@ -78,4 +78,27 @@ static inline void ops_swiglu(float *out, const float *gate, const float *up, ui
     }
 }
 
+/* Depthwise causal conv1d (kernel=4) used in Neutrino-2 sconv & post_attention/mlp convs */
+static inline void ops_conv1d_k4(float *out, const float *in_hist, const float *w, uint32_t ch) {
+    for (uint32_t c = 0; c < ch; c++) {
+        float acc = 0.0f;
+        const float *wc = w + c * 4u;
+        for (uint32_t k = 0; k < 4u; k++) {
+            acc += in_hist[k * ch + c] * wc[k];
+        }
+        out[c] = acc;
+    }
+}
+
+/* Neutrino-2 message-gate residual blend: out = forget * prev + msg * cur */
+static inline void ops_message_gate(float *out, const float *prev, const float *cur,
+                                    const float *forget_logits, const float *msg_logits,
+                                    uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        float f = 1.0f / (1.0f + k_expf(-forget_logits[i]));
+        float m = 1.0f / (1.0f + k_expf(-msg_logits[i]));
+        out[i] = f * prev[i] + m * cur[i];
+    }
+}
+
 #endif /* OPS_H */

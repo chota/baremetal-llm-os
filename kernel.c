@@ -240,7 +240,41 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, infer, layer0, benchlayers, forward, netping, ping, dns, http, jit, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, embedvec, infer, layer0, benchlayers, forward, netping, ping, dns, http, jit, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "embedvec")) {
+        uint64_t blk = virtio_find_blk();
+        if (!blk || virtio_blk_init(blk) != 0) {
+            uart_puts("No virtio-blk model disk ready.\n");
+            return;
+        }
+        static uint8_t hdr_buf[262144] __attribute__((aligned(16)));
+        if (virtio_blk_read_sector(0, hdr_buf) != 0) return;
+        uint64_t json_len = 0;
+        if (neutrino_check_header(hdr_buf, &json_len) != 0 || json_len + 16 > sizeof(hdr_buf)) return;
+        uint64_t nsec = (16 + json_len + 511) / 512;
+        for (uint64_t s = 1; s < nsec; s++) {
+            if (virtio_blk_read_sector(s, hdr_buf + s * 512) != 0) return;
+        }
+        embed_index_t idx = {0, 0, 0, 0, 0};
+        uint64_t nb = 0;
+        if (neutrino_find_tensor(hdr_buf, "embed.t0_w", &idx.t0_w_off, &nb) != 0) {
+            uart_puts("embed.t0_w not found.\n");
+            return;
+        }
+        (void)neutrino_find_tensor(hdr_buf, "side.embed_tokens.embed_norm.weight", &idx.norm_off, &nb);
+        static float vec[64];
+        if (embed_dequant_t0(&idx, 0, 64, vec) == 0) {
+            uart_puts("embed.t0_w[row=0, 0..3] (x1000, normed): ");
+            for (int i = 0; i < 4; i++) {
+                int v = (int)(vec[i] * 1000.0f);
+                if (v < 0) { uart_putc('-'); v = -v; }
+                uart_put_dec((uint64_t)v);
+                if (i < 3) uart_putc(' ');
+            }
+            uart_putc('\n');
+        } else {
+            uart_puts("embed_dequant_t0 failed.\n");
+        }
     } else if (streq(cmd, "dns")) {
         uint64_t vnet = virtio_find_net();
         if (!vnet) { uart_puts("No virtio-net NIC.\n"); return; }
@@ -372,7 +406,7 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
         for (uint64_t s = 1; s < nsec; s++) {
             if (virtio_blk_read_sector(s, hdr_buf + s * 512) != 0) return;
         }
-        embed_index_t idx = {0, 0};
+        embed_index_t idx = {0, 0, 0, 0, 0};
         uint64_t nb = 0;
         if (neutrino_find_tensor(hdr_buf, "embed.tier_of_tok", &idx.tier_off, &nb) != 0 ||
             neutrino_find_tensor(hdr_buf, "embed.row_of_tok", &idx.row_off, &nb) != 0) {
