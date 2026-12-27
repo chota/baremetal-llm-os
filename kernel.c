@@ -235,7 +235,55 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layer0, forward, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layer0, benchlayers, forward, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "benchlayers")) {
+        uint64_t blk = virtio_find_blk();
+        if (!blk || virtio_blk_init(blk) != 0) {
+            uart_puts("No virtio-blk model disk ready.\n");
+            return;
+        }
+        static uint8_t hdr_buf[262144] __attribute__((aligned(16)));
+        if (virtio_blk_read_sector(0, hdr_buf) != 0) {
+            uart_puts("Sector 0 read failed.\n");
+            return;
+        }
+        uint64_t json_len = 0;
+        if (neutrino_check_header(hdr_buf, &json_len) != 0 || json_len + 16 > sizeof(hdr_buf)) {
+            uart_puts("Bad header.\n");
+            return;
+        }
+        uint64_t nsec = (16 + json_len + 511) / 512;
+        for (uint64_t s = 1; s < nsec; s++) {
+            if (virtio_blk_read_sector(s, hdr_buf + s * 512) != 0) return;
+        }
+        static const char *const LAYERS[3] = { "L00.Q.attn_in", "L01.Q.attn_in", "L02.Q.attn_in" };
+        static uint8_t wsec[512] __attribute__((aligned(16)));
+        tf_config_t cfg = { 64, 64, 1, 4, 4, 64, 32 };
+        tf_state_t st;
+        arena_reset(&g_arena);
+        (void)tf_alloc_state(&g_arena, &cfg, &st);
+        for (uint32_t i = 0; i < 64; i++) st.x[i] = 0.05f * (float)(i + 1);
+        uint64_t freq = read_cntfrq();
+        uint64_t t_all = read_cntvct();
+        for (int l = 0; l < 3; l++) {
+            uint64_t off = 0, nb = 0;
+            if (neutrino_find_tensor(hdr_buf, LAYERS[l], &off, &nb) != 0) {
+                uart_puts("  missing "); uart_puts(LAYERS[l]); uart_putc('\n');
+                continue;
+            }
+            uint64_t t0 = read_cntvct();
+            if (virtio_blk_read_sector(off / 512, wsec) != 0) return;
+            uint32_t tok = tf_forward_step(&cfg, &st, (uint32_t)l, wsec, wsec + 256, NF4_LUT);
+            uint64_t us = freq ? ((read_cntvct() - t0) * 1000000ULL) / freq : 0;
+            uart_puts("  "); uart_puts(LAYERS[l]);
+            uart_puts(" @ "); uart_put_dec(off);
+            uart_puts(" -> tok="); uart_put_dec(tok);
+            uart_puts(" ("); uart_put_dec(us); uart_puts(" us)\n");
+        }
+        uint64_t total_us = freq ? ((read_cntvct() - t_all) * 1000000ULL) / freq : 0;
+        uart_puts("Total L00..L02 stream+forward: ");
+        uart_put_dec(total_us);
+        uart_puts(" us\n");
     } else if (streq(cmd, "layer0")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {
