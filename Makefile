@@ -45,7 +45,8 @@ run-full: kernel.elf disk
 		-kernel kernel.elf \
 		-drive file=$(DISK),format=raw,if=none,id=store0 \
 		-device virtio-blk-device,drive=store0 \
-		-device loader,file=$(FULL_MODEL),addr=0x60000000,force-raw=on
+		-drive file=$(FULL_MODEL),format=raw,readonly=on,if=none,id=model0 \
+		-device virtio-blk-device,drive=model0
 
 clean:
 	rm -f boot.o kernel.o kernel.elf
