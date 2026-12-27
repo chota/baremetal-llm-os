@@ -606,7 +606,20 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
         uart_puts("  VirtIO-blk  : ");
         uart_puts(vblk ? "detected @ virtio-mmio\n" : "none\n");
         uart_puts("  VirtIO-net  : ");
-        uart_puts(vnet ? "detected @ virtio-mmio\n" : "none\n");
+        if (vnet) {
+            uint8_t mac[6];
+            virtio_net_read_mac(vnet, mac);
+            static const char HEX[] = "0123456789ABCDEF";
+            uart_puts("detected @ virtio-mmio (MAC ");
+            for (int i = 0; i < 6; i++) {
+                uart_putc(HEX[(mac[i] >> 4) & 0xFu]);
+                uart_putc(HEX[mac[i] & 0xFu]);
+                if (i < 5) uart_putc(':');
+            }
+            uart_puts(")\n");
+        } else {
+            uart_puts("none\n");
+        }
         uart_puts("  KV Arena    : 16 MiB @ 0x4B000000\n");
         uart_puts("  Store       : LLMOS001 16 MiB @ 0x41000000\n");
         uart_puts("  Model RAM   : ");

@@ -106,6 +106,13 @@ static inline uint64_t virtio_find_net(void) {
     return virtio_find_device(VIRTIO_ID_NET);
 }
 
+static inline void virtio_net_read_mac(uint64_t base_addr, uint8_t mac[6]) {
+    const volatile uint8_t *cfg = (const volatile uint8_t *)(base_addr + 0x100);
+    for (int i = 0; i < 6; i++) {
+        mac[i] = cfg[i];
+    }
+}
+
 static inline int virtio_blk_init(uint64_t base_addr) {
     if (!base_addr) return -1;
     volatile uint32_t *r = (volatile uint32_t *)base_addr;
