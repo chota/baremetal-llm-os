@@ -40,8 +40,18 @@ static inline const uint8_t *font_glyph(char c) {
     static const uint8_t G_T[5] = { 0x01,0x01,0x7F,0x01,0x01 };
     static const uint8_t G_U[5] = { 0x3F,0x40,0x40,0x40,0x3F };
     static const uint8_t G_V[5] = { 0x1F,0x20,0x40,0x20,0x1F };
+    static const uint8_t G_W[5] = { 0x3F,0x40,0x38,0x40,0x3F };
     static const uint8_t G_X[5] = { 0x63,0x14,0x08,0x14,0x63 };
     static const uint8_t G_Y[5] = { 0x07,0x08,0x70,0x08,0x07 };
+    static const uint8_t G_Z[5] = { 0x61,0x51,0x49,0x45,0x43 };
+    static const uint8_t G_J[5] = { 0x20,0x40,0x41,0x3F,0x01 };
+    static const uint8_t G_GT[5]    = { 0x41,0x22,0x14,0x08,0x00 };
+    static const uint8_t G_EQ[5]    = { 0x14,0x14,0x14,0x14,0x14 };
+    static const uint8_t G_COMMA[5] = { 0x00,0x50,0x30,0x00,0x00 };
+    static const uint8_t G_EXCL[5]  = { 0x00,0x00,0x5F,0x00,0x00 };
+    static const uint8_t G_QMARK[5] = { 0x02,0x01,0x51,0x09,0x06 };
+    static const uint8_t G_SLASH[5] = { 0x20,0x10,0x08,0x04,0x02 };
+    static const uint8_t G_UNDER[5] = { 0x40,0x40,0x40,0x40,0x40 };
 
     if (c >= 'a' && c <= 'z') c = (char)(c - 32);
     switch (c) {
@@ -58,7 +68,11 @@ static inline const uint8_t *font_glyph(char c) {
         case 'N': return G_N; case 'O': return G_O; case 'P': return G_P;
         case 'Q': return G_Q; case 'R': return G_R; case 'S': return G_S;
         case 'T': return G_T; case 'U': return G_U; case 'V': return G_V;
-        case 'X': return G_X; case 'Y': return G_Y;
+        case 'W': return G_W; case 'X': return G_X; case 'Y': return G_Y;
+        case 'Z': return G_Z; case 'J': return G_J;
+        case '>': return G_GT; case '=': return G_EQ; case ',': return G_COMMA;
+        case '!': return G_EXCL; case '?': return G_QMARK;
+        case '/': return G_SLASH; case '_': return G_UNDER;
         default:  return G_SPACE;
     }
 }
