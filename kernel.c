@@ -235,7 +235,62 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, diskread, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, diskread, loadfull, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "loadfull")) {
+        uint64_t blk = virtio_find_blk();
+        if (!blk || virtio_blk_init(blk) != 0) {
+            uart_puts("No virtio-blk model disk ready.\n");
+            return;
+        }
+        uint64_t t0 = read_cntvct();
+        static uint8_t hdr_buf[262144] __attribute__((aligned(16))); /* 256 KiB */
+        if (virtio_blk_read_sector(0, hdr_buf) != 0) {
+            uart_puts("Failed reading sector 0.\n");
+            return;
+        }
+        uint64_t json_len = 0;
+        if (neutrino_check_header(hdr_buf, &json_len) != 0 || json_len + 16 > sizeof(hdr_buf)) {
+            uart_puts("Invalid or oversized header.\n");
+            return;
+        }
+        uint64_t nsec = (16 + json_len + 511) / 512;
+        for (uint64_t s = 1; s < nsec; s++) {
+            if (virtio_blk_read_sector(s, hdr_buf + s * 512) != 0) {
+                uart_puts("Sector read failed.\n");
+                return;
+            }
+        }
+        const char *json = (const char *)(hdr_buf + 16);
+        const char *key = "\"name\":\"";
+        uint32_t found = 0;
+        for (uint64_t i = 0; i + 8 < json_len; i++) {
+            int match = 1;
+            for (int k = 0; k < 8; k++) {
+                if (json[i + (uint64_t)k] != key[k]) { match = 0; break; }
+            }
+            if (match) {
+                found++;
+                if (found <= 5) {
+                    uart_puts("  ");
+                    uart_put_dec(found);
+                    uart_puts(". ");
+                    for (uint64_t j = i + 8; j < json_len && json[j] != '"'; j++) {
+                        uart_putc(json[j]);
+                    }
+                    uart_putc('\n');
+                }
+            }
+        }
+        uint64_t usec = read_cntfrq() ? ((read_cntvct() - t0) * 1000000ULL) / read_cntfrq() : 0;
+        uart_puts("Streamed ");
+        uart_put_dec(nsec);
+        uart_puts(" sectors (");
+        uart_put_dec(json_len);
+        uart_puts(" B JSON) -> ");
+        uart_put_dec(found);
+        uart_puts(" tensors in ");
+        uart_put_dec(usec);
+        uart_puts(" us\n");
     } else if (streq(cmd, "diskread")) {
         uint64_t blk = virtio_find_blk();
         if (!blk) {
