@@ -77,7 +77,10 @@ make run-full     # 800x600 window + os-store.img + 4.5 GB model (virtio-blk)
 | `centroids` | Print live symmetric `nf4_centroids` floats from RAM |
 | `mount` / `toktest` | Zero-copy mount of `vocab_ids`/`tok_to_sub` + roundtrip check |
 | `diskread` / `loadfull` | Read sector 0 (`FV51MAC1`) / stream all 1,149 tensors off disk |
-| `layer0` / `benchlayers` / `forward` | Run `tf_forward_step()` over real Neutrino-2 NF4 bytes |
+| `layer0` / `benchlayers` / `forward` | Run `tf_forward_step()` over real Neutrino-2 NF4 bytes (`L00..L02` streamed in **2.4 ms**) |
+| `layers` / `route` / `embed` / `infer` | Verify all 24 MoE layers, real `router_bias` top-K routing, tiered `embed` lookup, and 24-layer `infer` (**14.4 ms**) |
+| `jit` | Runtime AArch64 machine-code emitter (`movz+ret`, self-modifying `add+ret`) with I-cache coherency |
+| `netping` / `ping` / `http` | Live ARP roundtrip, ICMP echo reply (`10.0.2.2`), and TCP 3-way handshake + HTTP/1.0 GET |
 | `nf4` / `ops` / `bench` / `gen` | Math self-tests, live NF4 benchmark, and softmax demo |
 | `halt` | Put the CPU to sleep (`wfe`) |
 
