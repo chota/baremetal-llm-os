@@ -76,9 +76,10 @@ typedef struct {
     uint64_t sector;
 } __attribute__((packed)) virtio_blk_req_t;
 
-static volatile virtq_desc_t    g_vblk_desc[VIO_Q_SIZE] __attribute__((aligned(4096)));
-static volatile virtq_avail_t   g_vblk_avail            __attribute__((aligned(4096)));
-static volatile virtq_used_t    g_vblk_used             __attribute__((aligned(4096)));
+static uint8_t g_vblk_queue[8192] __attribute__((aligned(4096)));
+#define VBLK_DESC  ((volatile virtq_desc_t *)(g_vblk_queue + 0))
+#define VBLK_AVAIL ((volatile virtq_avail_t *)(g_vblk_queue + sizeof(virtq_desc_t) * VIO_Q_SIZE))
+#define VBLK_USED  ((volatile virtq_used_t *)(g_vblk_queue + 4096))
 static volatile virtio_blk_req_t g_vblk_req             __attribute__((aligned(16)));
 static volatile uint8_t         g_vblk_status           __attribute__((aligned(16)));
 
@@ -111,21 +112,21 @@ static inline int virtio_blk_init(uint64_t base_addr) {
     if (r[VIO_REG_QUEUE_NUM_MAX] < VIO_Q_SIZE) return -3;
     r[VIO_REG_QUEUE_NUM] = VIO_Q_SIZE;
     if (ver >= 2) {
-        r[VIO_REG_QUEUE_DESC_L]  = (uint32_t)(uint64_t)g_vblk_desc;
-        r[VIO_REG_QUEUE_DESC_H]  = (uint32_t)((uint64_t)g_vblk_desc >> 32);
-        r[VIO_REG_QUEUE_AVAIL_L] = (uint32_t)(uint64_t)&g_vblk_avail;
-        r[VIO_REG_QUEUE_AVAIL_H] = (uint32_t)((uint64_t)&g_vblk_avail >> 32);
-        r[VIO_REG_QUEUE_USED_L]  = (uint32_t)(uint64_t)&g_vblk_used;
-        r[VIO_REG_QUEUE_USED_H]  = (uint32_t)((uint64_t)&g_vblk_used >> 32);
+        r[VIO_REG_QUEUE_DESC_L]  = (uint32_t)(uint64_t)VBLK_DESC;
+        r[VIO_REG_QUEUE_DESC_H]  = (uint32_t)((uint64_t)VBLK_DESC >> 32);
+        r[VIO_REG_QUEUE_AVAIL_L] = (uint32_t)(uint64_t)VBLK_AVAIL;
+        r[VIO_REG_QUEUE_AVAIL_H] = (uint32_t)((uint64_t)VBLK_AVAIL >> 32);
+        r[VIO_REG_QUEUE_USED_L]  = (uint32_t)(uint64_t)VBLK_USED;
+        r[VIO_REG_QUEUE_USED_H]  = (uint32_t)((uint64_t)VBLK_USED >> 32);
         r[VIO_REG_QUEUE_READY]   = 1;
     } else {
         r[VIO_REG_GUEST_PGSZ]  = 4096;
         r[VIO_REG_QUEUE_ALIGN] = 4096;
-        r[VIO_REG_QUEUE_PFN]   = (uint32_t)((uint64_t)g_vblk_desc >> 12);
+        r[VIO_REG_QUEUE_PFN]   = (uint32_t)((uint64_t)g_vblk_queue >> 12);
     }
     r[VIO_REG_STATUS] |= VIO_STATUS_DRIVER_OK;
     g_vblk_base = base_addr;
-    g_vblk_last_used = g_vblk_used.idx;
+    g_vblk_last_used = VBLK_USED->idx;
     return 0;
 }
 
@@ -138,30 +139,30 @@ static inline int virtio_blk_read_sector(uint64_t sector, uint8_t buf[512]) {
     g_vblk_req.sector   = sector;
     g_vblk_status       = 0xFF;
 
-    g_vblk_desc[0].addr  = (uint64_t)&g_vblk_req;
-    g_vblk_desc[0].len   = sizeof(g_vblk_req);
-    g_vblk_desc[0].flags = VIO_DESC_F_NEXT;
-    g_vblk_desc[0].next  = 1;
+    VBLK_DESC[0].addr  = (uint64_t)&g_vblk_req;
+    VBLK_DESC[0].len   = sizeof(g_vblk_req);
+    VBLK_DESC[0].flags = VIO_DESC_F_NEXT;
+    VBLK_DESC[0].next  = 1;
 
-    g_vblk_desc[1].addr  = (uint64_t)buf;
-    g_vblk_desc[1].len   = 512;
-    g_vblk_desc[1].flags = VIO_DESC_F_NEXT | VIO_DESC_F_WRITE;
-    g_vblk_desc[1].next  = 2;
+    VBLK_DESC[1].addr  = (uint64_t)buf;
+    VBLK_DESC[1].len   = 512;
+    VBLK_DESC[1].flags = VIO_DESC_F_NEXT | VIO_DESC_F_WRITE;
+    VBLK_DESC[1].next  = 2;
 
-    g_vblk_desc[2].addr  = (uint64_t)&g_vblk_status;
-    g_vblk_desc[2].len   = 1;
-    g_vblk_desc[2].flags = VIO_DESC_F_WRITE;
-    g_vblk_desc[2].next  = 0;
+    VBLK_DESC[2].addr  = (uint64_t)&g_vblk_status;
+    VBLK_DESC[2].len   = 1;
+    VBLK_DESC[2].flags = VIO_DESC_F_WRITE;
+    VBLK_DESC[2].next  = 0;
 
-    g_vblk_avail.ring[g_vblk_avail.idx % VIO_Q_SIZE] = 0;
+    VBLK_AVAIL->ring[VBLK_AVAIL->idx % VIO_Q_SIZE] = 0;
     __asm__ volatile("dsb sy" ::: "memory");
-    g_vblk_avail.idx++;
+    VBLK_AVAIL->idx++;
     __asm__ volatile("dsb sy" ::: "memory");
     r[VIO_REG_QUEUE_NOTIFY] = 0;
 
     for (uint32_t spins = 0; spins < 5000000u; spins++) {
-        if (g_vblk_used.idx != g_vblk_last_used) {
-            g_vblk_last_used = g_vblk_used.idx;
+        if (VBLK_USED->idx != g_vblk_last_used) {
+            g_vblk_last_used = VBLK_USED->idx;
             return (g_vblk_status == 0) ? 0 : -2;
         }
     }
