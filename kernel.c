@@ -20,8 +20,9 @@ static volatile uint32_t *const UART_FR = (uint32_t *)0x09000018;
 #define QEMU_STORE_BASE 0x41000000ULL
 #define QEMU_STORE_SIZE (16ULL * 1024ULL * 1024ULL)
 
-// Future load address for Neutrino-2 draft weights (131 MiB)
+// Load addresses: 131 MiB draft @ 0x42000000, 4.5 GiB full target @ 0x60000000
 #define NEUTRINO_LOAD_BASE 0x42000000ULL
+#define NEUTRINO_FULL_BASE 0x60000000ULL
 
 // Reserved region in QEMU virt RAM for framebuffer (800x600x4 = ~1.9 MiB)
 #define QEMU_FB_BASE       0x4C000000ULL
@@ -454,19 +455,26 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
         uart_puts(" bytes\n");
     } else if (streq(cmd, "model")) {
         uint64_t json_len = 0;
-        int rc = neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &json_len);
-        if (rc == 0) {
-            uart_puts("Neutrino-2 draft detected @ 0x42000000 | json_len: ");
+        uint64_t base = 0;
+        if (neutrino_check_header((const void *)NEUTRINO_FULL_BASE, &json_len) == 0) {
+            base = NEUTRINO_FULL_BASE;
+        } else if (neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &json_len) == 0) {
+            base = NEUTRINO_LOAD_BASE;
+        }
+        if (base != 0) {
+            uart_puts(neutrino_is_full_target((const void *)base)
+                      ? "Neutrino-2 FULL target (FV51MAC1) @ 0x60000000 | json_len: "
+                      : "Neutrino-2 draft (FEAG3M01) @ 0x42000000 | json_len: ");
             uart_put_dec(json_len);
             uart_puts(" bytes\nHeader: ");
-            const char *json = (const char *)(NEUTRINO_LOAD_BASE + 16ULL);
+            const char *json = (const char *)(base + 16ULL);
             uint64_t show = json_len < 160 ? json_len : 160;
             for (uint64_t i = 0; i < show; i++) {
                 uart_putc(json[i]);
             }
             uart_puts("...\n");
         } else {
-            uart_puts("No Neutrino-2 weights mapped at 0x42000000 (expected FEAG3M01)\n");
+            uart_puts("No Neutrino-2 weights mapped at 0x42000000 or 0x60000000\n");
         }
     } else if (streq(cmd, "halt")) {
         uart_puts("Halting CPU.\n");

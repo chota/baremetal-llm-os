@@ -10,28 +10,40 @@
  *   - Bytes 16..:   UTF-8 JSON header describing format/tensors/quantization
  */
 
-#define NEUTRINO_DRAFT_MAGIC "FEAG3M01"
+#define NEUTRINO_DRAFT_MAGIC  "FEAG3M01"
+#define NEUTRINO_TARGET_MAGIC "FV51MAC1"
 
 typedef struct {
     char     magic[8];
     uint64_t json_len;
 } __attribute__((packed)) neutrino_header_t;
 
+static inline int neutrino_check_magic(const char *actual, const char *expected) {
+    for (int i = 0; i < 8; i++) {
+        if (actual[i] != expected[i]) return 0;
+    }
+    return 1;
+}
+
 static inline int neutrino_check_header(const void *base, uint64_t *out_json_len) {
     if (!base) {
         return -1;
     }
     const neutrino_header_t *hdr = (const neutrino_header_t *)base;
-    const char *m = NEUTRINO_DRAFT_MAGIC;
-    for (int i = 0; i < 8; i++) {
-        if (hdr->magic[i] != m[i]) {
-            return -2;
-        }
+    if (!neutrino_check_magic(hdr->magic, NEUTRINO_DRAFT_MAGIC) &&
+        !neutrino_check_magic(hdr->magic, NEUTRINO_TARGET_MAGIC)) {
+        return -2;
     }
     if (out_json_len) {
         *out_json_len = hdr->json_len;
     }
     return 0;
+}
+
+static inline int neutrino_is_full_target(const void *base) {
+    if (!base) return 0;
+    const neutrino_header_t *hdr = (const neutrino_header_t *)base;
+    return neutrino_check_magic(hdr->magic, NEUTRINO_TARGET_MAGIC);
 }
 
 static inline uint64_t neutrino_parse_u64(const char *s, uint64_t limit) {

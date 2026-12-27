@@ -2,6 +2,7 @@ CC      := clang
 LD      := ld.lld
 CFLAGS  := --target=aarch64-none-elf -ffreestanding -nostdlib -mstrict-align -O2 -Wall -Wextra
 MODEL   := /Users/cghota/.fermion/models/neutrino-2-draft-mac-v4.weights
+FULL_MODEL := /Users/cghota/.fermion/models/neutrino-2-mac.weights
 DISK    := os-store.img
 
 all: kernel.elf
@@ -36,6 +37,15 @@ run-fb: kernel.elf disk
 		-drive file=$(DISK),format=raw,if=none,id=store0 \
 		-device virtio-blk-device,drive=store0 \
 		-device loader,file=$(MODEL),addr=0x42000000,force-raw=on
+
+run-full: kernel.elf disk
+	qemu-system-aarch64 -machine virt -cpu cortex-a72 -smp 4 -m 6G \
+		-device ramfb \
+		-serial mon:stdio \
+		-kernel kernel.elf \
+		-drive file=$(DISK),format=raw,if=none,id=store0 \
+		-device virtio-blk-device,drive=store0 \
+		-device loader,file=$(FULL_MODEL),addr=0x60000000,force-raw=on
 
 clean:
 	rm -f boot.o kernel.o kernel.elf
