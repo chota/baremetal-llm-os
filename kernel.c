@@ -240,7 +240,50 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, layer0, benchlayers, forward, netping, ping, jit, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, infer, layer0, benchlayers, forward, netping, ping, jit, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "infer")) {
+        uint64_t blk = virtio_find_blk();
+        if (!blk || virtio_blk_init(blk) != 0) {
+            uart_puts("No virtio-blk model disk ready.\n");
+            return;
+        }
+        static uint8_t hdr_buf[262144] __attribute__((aligned(16)));
+        if (virtio_blk_read_sector(0, hdr_buf) != 0) return;
+        uint64_t json_len = 0;
+        if (neutrino_check_header(hdr_buf, &json_len) != 0 || json_len + 16 > sizeof(hdr_buf)) return;
+        uint64_t nsec = (16 + json_len + 511) / 512;
+        for (uint64_t s = 1; s < nsec; s++) {
+            if (virtio_blk_read_sector(s, hdr_buf + s * 512) != 0) return;
+        }
+        uint64_t rb_off = 0, rb_nb = 0;
+        if (neutrino_find_tensor(hdr_buf, "router_bias", &rb_off, &rb_nb) != 0) return;
+        static uint8_t wsec[512] __attribute__((aligned(16)));
+        static uint8_t rsec[512] __attribute__((aligned(16)));
+        tf_config_t cfg = { 64, 64, 1, 4, 4, 64, 32 };
+        tf_state_t st;
+        arena_reset(&g_arena);
+        (void)tf_alloc_state(&g_arena, &cfg, &st);
+        for (uint32_t i = 0; i < 64; i++) st.x[i] = 0.05f * (float)(i + 1);
+        uint32_t last_tok = 0;
+        uint64_t t0 = read_cntvct();
+        for (int l = 0; l < 24; l++) {
+            char name[16] = "L00.attn.q.pay";
+            name[1] = (char)('0' + (l / 10));
+            name[2] = (char)('0' + (l % 10));
+            uint64_t off = 0, nb = 0;
+            if (neutrino_find_tensor(hdr_buf, name, &off, &nb) != 0) continue;
+            if (virtio_blk_read_sector(off / 512, wsec) != 0) break;
+            if (virtio_blk_read_sector((rb_off + (uint64_t)l * 512ULL) / 512, rsec) != 0) break;
+            uint32_t top_idx[2]; float top_val[2];
+            moe_topk((const float *)rsec, MOE_NUM_EXPERTS, 2, top_idx, top_val);
+            last_tok = tf_forward_step(&cfg, &st, (uint32_t)l, wsec, wsec + 256, NF4_LUT);
+        }
+        uint64_t usec = read_cntfrq() ? ((read_cntvct() - t0) * 1000000ULL) / read_cntfrq() : 0;
+        uart_puts("24-layer MoE infer (L00..L23) -> token_id=");
+        uart_put_dec(last_tok);
+        uart_puts(" in ");
+        uart_put_dec(usec);
+        uart_puts(" us\n");
     } else if (streq(cmd, "jit")) {
         jit_fn0_t f42 = jit_emit_const(42);
         int64_t r1 = f42();

@@ -104,4 +104,62 @@ static inline int net_icmp_ping(const uint8_t src_mac[6], const uint8_t dst_mac[
     return -2;
 }
 
+/*
+ * Minimal TCP 3-way handshake + HTTP/1.0 GET client (no TLS) over virtio_net.h.
+ * Useful for fetching plain-HTTP pages (e.g. local host server 10.0.2.2:80).
+ */
+static inline uint16_t tcp_checksum(const uint8_t src_ip[4], const uint8_t dst_ip[4],
+                                    const uint8_t *tcp, uint16_t tcp_len) {
+    uint32_t sum = 0;
+    sum += ((uint32_t)src_ip[0] << 8) | src_ip[1];
+    sum += ((uint32_t)src_ip[2] << 8) | src_ip[3];
+    sum += ((uint32_t)dst_ip[0] << 8) | dst_ip[1];
+    sum += ((uint32_t)dst_ip[2] << 8) | dst_ip[3];
+    sum += 6u; /* IPPROTO_TCP */
+    sum += tcp_len;
+    for (uint16_t i = 0; i + 1 < tcp_len; i += 2) {
+        sum += ((uint32_t)tcp[i] << 8) | tcp[i + 1];
+    }
+    if (tcp_len & 1u) sum += ((uint32_t)tcp[tcp_len - 1] << 8);
+    while (sum >> 16) sum = (sum & 0xFFFFu) + (sum >> 16);
+    return (uint16_t)(~sum & 0xFFFFu);
+}
+
+static inline int net_send_tcp(const uint8_t src_mac[6], const uint8_t dst_mac[6],
+                               const uint8_t src_ip[4], const uint8_t dst_ip[4],
+                               uint16_t sport, uint16_t dport,
+                               uint32_t seq, uint32_t ack, uint8_t flags,
+                               const uint8_t *payload, uint16_t plen) {
+    for (uint32_t i = 0; i < sizeof(g_vnet_txbuf); i++) g_vnet_txbuf[i] = 0;
+    uint8_t *eth = g_vnet_txbuf + VNET_HDR_LEN;
+    for (int i = 0; i < 6; i++) { eth[i] = dst_mac[i]; eth[6 + i] = src_mac[i]; }
+    eth[12] = 0x08; eth[13] = 0x00;
+
+    uint16_t tcp_len = (uint16_t)(20u + plen);
+    uint16_t ip_len  = (uint16_t)(20u + tcp_len);
+    uint8_t *ip = eth + 14;
+    ip[0] = 0x45; ip[1] = 0x00;
+    ip[2] = (uint8_t)(ip_len >> 8); ip[3] = (uint8_t)(ip_len & 0xFF);
+    ip[6] = 0x40; ip[8] = 64; ip[9] = 6; /* TCP */
+    for (int i = 0; i < 4; i++) { ip[12 + i] = src_ip[i]; ip[16 + i] = dst_ip[i]; }
+    uint16_t ics = ip_checksum(ip, 20);
+    ip[10] = (uint8_t)(ics >> 8); ip[11] = (uint8_t)(ics & 0xFF);
+
+    uint8_t *tcp = ip + 20;
+    tcp[0] = (uint8_t)(sport >> 8); tcp[1] = (uint8_t)(sport & 0xFF);
+    tcp[2] = (uint8_t)(dport >> 8); tcp[3] = (uint8_t)(dport & 0xFF);
+    tcp[4] = (uint8_t)(seq >> 24); tcp[5] = (uint8_t)(seq >> 16);
+    tcp[6] = (uint8_t)(seq >> 8);  tcp[7] = (uint8_t)(seq & 0xFF);
+    tcp[8] = (uint8_t)(ack >> 24); tcp[9] = (uint8_t)(ack >> 16);
+    tcp[10] = (uint8_t)(ack >> 8); tcp[11] = (uint8_t)(ack & 0xFF);
+    tcp[12] = 0x50; /* data offset = 5 (20B) */
+    tcp[13] = flags;
+    tcp[14] = 0x20; tcp[15] = 0x00; /* window 8192 */
+    for (uint16_t i = 0; i < plen; i++) tcp[20 + i] = payload[i];
+    uint16_t tcs = tcp_checksum(src_ip, dst_ip, tcp, tcp_len);
+    tcp[16] = (uint8_t)(tcs >> 8); tcp[17] = (uint8_t)(tcs & 0xFF);
+
+    return virtio_net_send_raw(14u + ip_len);
+}
+
 #endif /* NET_H */
