@@ -253,14 +253,17 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
         }
         uint8_t src_ip[4] = { 10, 0, 2, 15 };
         uint8_t dns_ip[4] = { 10, 0, 2, 3 };
-        if (net_dns_resolve(src_mac, gw_mac, src_ip, dns_ip, "example.com", out_ip) == 0) {
+        int drc = net_dns_resolve(src_mac, gw_mac, src_ip, dns_ip, "example.com", out_ip);
+        if (drc == 0) {
             uart_puts("DNS example.com -> ");
             uart_put_dec(out_ip[0]); uart_putc('.');
             uart_put_dec(out_ip[1]); uart_putc('.');
             uart_put_dec(out_ip[2]); uart_putc('.');
             uart_put_dec(out_ip[3]); uart_putc('\n');
         } else {
-            uart_puts("DNS query failed/timed out.\n");
+            uart_puts("DNS failed (rc=");
+            uart_put_dec((uint64_t)(-drc));
+            uart_puts(")\n");
         }
     } else if (streq(cmd, "http")) {
         uint64_t vnet = virtio_find_net();

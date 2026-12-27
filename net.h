@@ -91,7 +91,15 @@ static inline int net_icmp_ping(const uint8_t src_mac[6], const uint8_t dst_mac[
     virtio_net_repost_rx();
     if (virtio_net_send_raw(14 + 28) != 0) return -1;
 
-    for (uint32_t spins = 0; spins < 5000000u; spins++) {
+    uint64_t freq = 0, t0 = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
+    uint64_t deadline = t0 + freq * 2ULL; /* 2-second hardware timer timeout */
+
+    for (;;) {
+        uint64_t now = 0;
+        __asm__ volatile("mrs %0, cntvct_el0" : "=r"(now));
+        if (now >= deadline) break;
         if (VNET_RX_USED->idx != g_vnet_rx_last_used) {
             g_vnet_rx_last_used = VNET_RX_USED->idx;
             const uint8_t *re = g_vnet_rxbuf + VNET_HDR_LEN;
@@ -182,7 +190,15 @@ static inline int net_tcp_http_get(const uint8_t src_mac[6], const uint8_t dst_m
 
     /* 2. Wait for SYN-ACK (0x12) */
     int got_synack = 0;
-    for (uint32_t spins = 0; spins < 5000000u; spins++) {
+    uint64_t freq = 0, t0 = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
+    uint64_t deadline = t0 + freq * 2ULL; /* 2-second hardware timer timeout */
+
+    for (;;) {
+        uint64_t now = 0;
+        __asm__ volatile("mrs %0, cntvct_el0" : "=r"(now));
+        if (now >= deadline) break;
         if (VNET_RX_USED->idx != g_vnet_rx_last_used) {
             g_vnet_rx_last_used = VNET_RX_USED->idx;
             const uint8_t *re = g_vnet_rxbuf + VNET_HDR_LEN;
@@ -223,7 +239,13 @@ static inline int net_tcp_http_get(const uint8_t src_mac[6], const uint8_t dst_m
     }
 
     /* 5. Receive first HTTP response packet with payload */
-    for (uint32_t spins = 0; spins < 5000000u; spins++) {
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
+    deadline = t0 + freq * 2ULL;
+
+    for (;;) {
+        uint64_t now = 0;
+        __asm__ volatile("mrs %0, cntvct_el0" : "=r"(now));
+        if (now >= deadline) break;
         if (VNET_RX_USED->idx != g_vnet_rx_last_used) {
             g_vnet_rx_last_used = VNET_RX_USED->idx;
             const uint8_t *re = g_vnet_rxbuf + VNET_HDR_LEN;
@@ -298,7 +320,15 @@ static inline int net_dns_resolve(const uint8_t src_mac[6], const uint8_t dst_ma
     virtio_net_repost_rx();
     if (virtio_net_send_raw(14u + ip_len) != 0) return -1;
 
-    for (uint32_t spins = 0; spins < 5000000u; spins++) {
+    uint64_t freq = 0, t0 = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
+    uint64_t deadline = t0 + freq * 2ULL; /* 2-second hardware timer timeout */
+
+    for (;;) {
+        uint64_t now = 0;
+        __asm__ volatile("mrs %0, cntvct_el0" : "=r"(now));
+        if (now >= deadline) break;
         if (VNET_RX_USED->idx != g_vnet_rx_last_used) {
             g_vnet_rx_last_used = VNET_RX_USED->idx;
             const uint8_t *re = g_vnet_rxbuf + VNET_HDR_LEN;
