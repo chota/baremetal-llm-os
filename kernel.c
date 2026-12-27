@@ -10,6 +10,7 @@
 #include "arena.h"
 #include "psci.h"
 #include "fdt.h"
+#include "caps.h"
 
 // QEMU virt PL011 UART0 base address
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
@@ -231,7 +232,23 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "caps")) {
+        uart_puts("=== MODULE CAPABILITIES (Blood-style needs) ===\n");
+        for (uint32_t i = 0; i < KERNEL_CAPS_COUNT; i++) {
+            uint32_t m = KERNEL_CAPS[i].needs;
+            uart_puts("  ");
+            uart_puts(KERNEL_CAPS[i].module);
+            uart_puts(" needs [");
+            if (m & CAP_UART)       uart_puts(" uart");
+            if (m & CAP_FB)         uart_puts(" fb");
+            if (m & CAP_STORE)      uart_puts(" store");
+            if (m & CAP_ARENA)      uart_puts(" arena");
+            if (m & CAP_SMP)        uart_puts(" smp");
+            if (m & CAP_MODEL_RAM)  uart_puts(" model");
+            if (m & CAP_VIRTIO_BLK) uart_puts(" blk");
+            uart_puts(" ]\n");
+        }
     } else if (streq(cmd, "centroids")) {
         uint64_t off = 0, nb = 0;
         if (neutrino_find_tensor((const void *)NEUTRINO_LOAD_BASE, "nf4_centroids", &off, &nb) != 0 || nb < 64) {
