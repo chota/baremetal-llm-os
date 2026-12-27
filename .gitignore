@@ -1,0 +1,6 @@
+*.o
+kernel.elf
+os-store.img
+virt.dtb
+qemu_int.log
+serial.log

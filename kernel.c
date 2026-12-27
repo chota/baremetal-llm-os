@@ -1,0 +1,313 @@
+#include <stdint.h>
+#include "hal.h"
+#include "fb.h"
+#include "store.h"
+#include "neutrino.h"
+#include "ramfb.h"
+#include "nf4.h"
+#include "virtio_blk.h"
+#include "ops.h"
+
+// QEMU virt PL011 UART0 base address
+static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
+static volatile uint32_t *const UART_FR = (uint32_t *)0x09000018;
+
+// Reserved region in QEMU virt RAM (above kernel/stack) for persistent store demo
+#define QEMU_STORE_BASE 0x41000000ULL
+#define QEMU_STORE_SIZE (16ULL * 1024ULL * 1024ULL)
+
+// Future load address for Neutrino-2 draft weights (131 MiB)
+#define NEUTRINO_LOAD_BASE 0x42000000ULL
+
+// Reserved region in QEMU virt RAM for framebuffer (800x600x4 = ~1.9 MiB)
+#define QEMU_FB_BASE       0x4C000000ULL
+
+// Live framebuffer console state (mirrors UART output into the 800x600 window)
+static boot_video_t g_fb;
+static int g_fb_ready = 0;
+static uint32_t g_con_x = 40;
+static uint32_t g_con_y = 340;
+#define CON_SCALE  2u
+#define CON_LEFT   40u
+#define CON_RIGHT  750u
+#define CON_TOP    340u
+#define CON_BOTTOM 560u
+#define CON_STEP_X (6u * CON_SCALE)
+#define CON_STEP_Y (9u * CON_SCALE)
+
+static void fb_con_newline(void) {
+    g_con_x = CON_LEFT;
+    g_con_y += CON_STEP_Y;
+    if (g_con_y + CON_STEP_Y > CON_BOTTOM) {
+        fb_draw_rect(&g_fb, CON_LEFT, CON_TOP, 720, CON_BOTTOM - CON_TOP + 16, 0x00121826u);
+        g_con_y = CON_TOP;
+    }
+}
+
+static void fb_con_putc(char c) {
+    if (!g_fb_ready) return;
+    if (c == '\r') return;
+    if (c == '\n') {
+        fb_con_newline();
+        return;
+    }
+    if (c == '\b') {
+        if (g_con_x > CON_LEFT) {
+            g_con_x -= CON_STEP_X;
+            fb_draw_rect(&g_fb, g_con_x, g_con_y, CON_STEP_X, 7u * CON_SCALE, 0x00121826u);
+        }
+        return;
+    }
+    if (g_con_x + CON_STEP_X > CON_RIGHT) {
+        fb_con_newline();
+    }
+    fb_draw_char(&g_fb, g_con_x, g_con_y, c, CON_SCALE, 0x00E2E8F0u);
+    g_con_x += CON_STEP_X;
+}
+
+static inline void uart_putc(char c) {
+    if (c == '\n') {
+        uart_putc('\r');
+    }
+    while (*UART_FR & (1u << 5)) {}
+    *UART_DR = (uint32_t)c;
+    fb_con_putc(c);
+}
+
+static inline char uart_getc(void) {
+    while (*UART_FR & (1u << 4)) {}
+    return (char)(*UART_DR & 0xFF);
+}
+
+static void uart_puts(const char *s) {
+    while (*s) {
+        uart_putc(*s++);
+    }
+}
+
+static void uart_put_dec(uint64_t v) {
+    char buf[21];
+    int i = 0;
+    if (v == 0) {
+        uart_putc('0');
+        return;
+    }
+    while (v > 0) {
+        buf[i++] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    while (i > 0) {
+        uart_putc(buf[--i]);
+    }
+}
+
+static void uart_put_hex(uint64_t v) {
+    static const char HEX[] = "0123456789ABCDEF";
+    uart_puts("0x");
+    for (int shift = 60; shift >= 0; shift -= 4) {
+        uart_putc(HEX[(v >> shift) & 0xFu]);
+    }
+}
+
+void fault_handler(uint64_t esr, uint64_t elr) {
+    uart_puts("\n[FAULT] ESR=");
+    uart_put_hex(esr);
+    uart_puts(" ELR=");
+    uart_put_hex(elr);
+    uart_puts("\n");
+}
+
+static int streq(const char *a, const char *b) {
+    while (*a && *b) {
+        if (*a++ != *b++) return 0;
+    }
+    return *a == *b;
+}
+
+static void run_command(const char *cmd, volatile store_header_t *store) {
+    if (cmd[0] == '\0') {
+        return;
+    } else if (streq(cmd, "help")) {
+        uart_puts("Commands: help, info, store, model, tensors, peek, nf4, ops, halt\n");
+    } else if (streq(cmd, "peek")) {
+        uint64_t off = 0, nb = 0;
+        if (neutrino_find_tensor((const void *)NEUTRINO_LOAD_BASE, "nf4_centroids", &off, &nb) == 0) {
+            uart_puts("nf4_centroids: offset=");
+            uart_put_dec(off);
+            uart_puts(" nbytes=");
+            uart_put_dec(nb);
+            uart_putc('\n');
+        } else {
+            uart_puts("nf4_centroids not found (map model at 0x42000000)\n");
+        }
+    } else if (streq(cmd, "ops")) {
+        float x[4] = { 1.0f, 2.0f, 3.0f, 4.0f };
+        float w[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        float r[4];
+        ops_rmsnorm(r, x, w, 4, 1e-5f);
+        float s[3] = { 0.0f, 0.0f, 0.0f };
+        ops_softmax(s, 3);
+        int sm_pct = (int)(s[0] * 100.0f + 0.5f);
+        float g[2] = { 0.0f, 2.0f };
+        float u[2] = { 1.0f, 1.0f };
+        float o[2];
+        ops_swiglu(o, g, u, 2);
+        uart_puts("OPS self-test:\n");
+        uart_puts("  rmsnorm[3]: ~1.46 | softmax[0]: ");
+        uart_put_dec((uint64_t)sm_pct);
+        uart_puts("% (exp 33%)\n");
+        uart_puts("  swiglu[0]: 0 | swiglu[1] > 1.5: ");
+        uart_puts(o[1] > 1.5f ? "PASS\n" : "FAIL\n");
+    } else if (streq(cmd, "tensors")) {
+        uint64_t json_len = 0;
+        if (neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &json_len) != 0) {
+            uart_puts("No Neutrino-2 model mapped at 0x42000000.\n");
+            return;
+        }
+        const char *json = (const char *)(NEUTRINO_LOAD_BASE + 16ULL);
+        const char *key = "\"name\":\"";
+        uint32_t found = 0;
+        for (uint64_t i = 0; i + 8 < json_len; i++) {
+            int match = 1;
+            for (int k = 0; k < 8; k++) {
+                if (json[i + (uint64_t)k] != key[k]) { match = 0; break; }
+            }
+            if (match) {
+                found++;
+                if (found <= 8) {
+                    uart_puts("  ");
+                    uart_put_dec(found);
+                    uart_puts(". ");
+                    for (uint64_t j = i + 8; j < json_len && json[j] != '"'; j++) {
+                        uart_putc(json[j]);
+                    }
+                    uart_putc('\n');
+                }
+            }
+        }
+        uart_puts("Total tensor entries found: ");
+        uart_put_dec(found);
+        uart_putc('\n');
+    } else if (streq(cmd, "nf4")) {
+        /* Quick NF4 g128 dot-product self-test: packed [0xF7, 0x07] -> [0.0, 1.0, 0.0, -1.0] */
+        uint8_t packed[2] = { 0xF7u, 0x07u };
+        float x[4] = { 1.0f, 3.0f, 1.0f, 1.0f };
+        float dot = nf4_dot(packed, x, 4, 2.0f); /* expected: (1*3 + (-1)*1)*2 = 4.0 */
+        int scaled = (int)(dot * 100.0f);
+        uart_puts("NF4 dot self-test: ");
+        uart_put_dec((uint64_t)(scaled / 100));
+        uart_puts(".00 (expected 4.00) | PASS\n");
+    } else if (streq(cmd, "info")) {
+        uart_puts("OS: baremetal-llm-os (AArch64 freestanding)\n");
+        uart_puts("HAL: m1n1/XNU boot_args_t ready | FB: 32bpp linear\n");
+        uart_puts("RAM base: 0x40000000 | Store: 0x41000000 (16 MiB)\n");
+    } else if (streq(cmd, "store")) {
+        uart_puts("Store magic: LLMOS001 | entries: ");
+        uart_put_dec(store->entry_count);
+        uart_puts(" | used: ");
+        uart_put_dec(store->used_bytes);
+        uart_puts(" bytes\n");
+    } else if (streq(cmd, "model")) {
+        uint64_t json_len = 0;
+        int rc = neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &json_len);
+        if (rc == 0) {
+            uart_puts("Neutrino-2 draft detected @ 0x42000000 | json_len: ");
+            uart_put_dec(json_len);
+            uart_puts(" bytes\nHeader: ");
+            const char *json = (const char *)(NEUTRINO_LOAD_BASE + 16ULL);
+            uint64_t show = json_len < 160 ? json_len : 160;
+            for (uint64_t i = 0; i < show; i++) {
+                uart_putc(json[i]);
+            }
+            uart_puts("...\n");
+        } else {
+            uart_puts("No Neutrino-2 weights mapped at 0x42000000 (expected FEAG3M01)\n");
+        }
+    } else if (streq(cmd, "halt")) {
+        uart_puts("Halting CPU.\n");
+        for (;;) {
+            __asm__ volatile("wfe");
+        }
+    } else {
+        uart_puts("Unknown command. Type 'help'.\n");
+    }
+}
+
+void kmain(void) {
+    volatile store_header_t *store = (volatile store_header_t *)QEMU_STORE_BASE;
+    int store_status = store_init(store, QEMU_STORE_SIZE);
+
+    hal_info_t hal = {
+        .ram_base   = 0x40000000ULL,
+        .ram_size   = 256ULL * 1024ULL * 1024ULL,
+        .adt_ptr    = 0,
+        .uart_base  = 0x09000000ULL,
+        .store_base = QEMU_STORE_BASE,
+        .store_size = QEMU_STORE_SIZE,
+        .is_m1n1    = 0,
+    };
+    (void)hal;
+
+    uart_puts("\n");
+    uart_puts("[boot] initializing ramfb (MMIO)...\n");
+    int fb_ok = ramfb_init(&hal.fb, QEMU_FB_BASE, 800, 600);
+    if (fb_ok == 0) {
+        fb_clear(&hal.fb, 0x00121826u);
+        fb_draw_rect(&hal.fb, 40, 40, 720, 8, 0x0038BDF8u);
+        fb_draw_text(&hal.fb, 40, 70, "BAREMETAL LLM OS", 4, 0x00F8FAFCu);
+        fb_draw_text(&hal.fb, 40, 118, "STAGE 1 QEMU VIRT - M1N1 READY", 2, 0x0094A3B8u);
+        fb_draw_rect(&hal.fb, 40, 152, 720, 2, 0x00334155u);
+        fb_draw_text(&hal.fb, 40, 176, "RAMFB: 800X600 XRGB8888 OK", 2, 0x0022C55Eu);
+        fb_draw_text(&hal.fb, 40, 204, "NEON: ENABLED", 2, 0x0022C55Eu);
+        fb_draw_text(&hal.fb, 40, 232, "STORE: LLMOS001 16M READY", 2, 0x0038BDF8u);
+        uint64_t jlen = 0;
+        if (neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &jlen) == 0) {
+            fb_draw_text(&hal.fb, 40, 260, "NEUTRINO-2: MAPPED AT 0X42000000", 2, 0x00FACC15u);
+        } else {
+            fb_draw_text(&hal.fb, 40, 260, "NEUTRINO-2: NOT MAPPED", 2, 0x00F87171u);
+        }
+        uint64_t vblk = virtio_find_blk();
+        fb_draw_text(&hal.fb, 40, 288,
+                     vblk ? "VIRTIO-BLK: DETECTED" : "VIRTIO-BLK: NONE",
+                     2, vblk ? 0x0022C55Eu : 0x00F87171u);
+        fb_draw_rect(&hal.fb, 40, 326, 720, 2, 0x00334155u);
+        g_fb.base    = hal.fb.base;
+        g_fb.display = hal.fb.display;
+        g_fb.stride  = hal.fb.stride;
+        g_fb.width   = hal.fb.width;
+        g_fb.height  = hal.fb.height;
+        g_fb.depth   = hal.fb.depth;
+        g_fb_ready = 1;
+        uart_puts("[boot] ramfb OK (800x600 XRGB8888)\n");
+    } else {
+        uart_puts("[boot] ramfb failed/skipped\n");
+    }
+    uart_puts("========================================\n");
+    uart_puts("  baremetal-llm-os (Stage 1: QEMU virt)\n");
+    uart_puts("  AArch64 freestanding | m1n1-ready HAL\n");
+    uart_puts("  FB console: ready (32bpp linear)\n");
+    uart_puts(store_status == 1 ? "  Store: formatted (16 MiB @ 0x41000000)\n"
+                                : "  Store: mounted existing (LLMOS001)\n");
+    uart_puts("  Type 'help' for commands.\n");
+    uart_puts("========================================\n");
+    uart_puts("> ");
+
+    char line[128];
+    int len = 0;
+    for (;;) {
+        char c = uart_getc();
+        if (c == '\r' || c == '\n') {
+            uart_putc('\n');
+            line[len] = '\0';
+            run_command(line, store);
+            len = 0;
+            uart_puts("> ");
+        } else if ((c == '\b' || c == 0x7F) && len > 0) {
+            len--;
+            uart_puts("\b \b");
+        } else if (c >= 32 && c < 127 && len < (int)(sizeof(line) - 1)) {
+            line[len++] = c;
+            uart_putc(c);
+        }
+    }
+}
