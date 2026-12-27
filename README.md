@@ -22,6 +22,13 @@ A freestanding **AArch64** bare-metal OS prototype inspired by [`llm.asm`](https
 - **What works today:** Graphical boot, 4-core SMP, hardware discovery, cross-reboot disk persistence, bidirectional Ethernet ARP, real Neutrino-2 disk streaming & header/centroid/vocab inspection, freestanding `ops.h` & `nf4_dot_lut()`, and a single-step prototype forward pass.
 - **Not built yet:** Full multi-layer Neutrino-2 text generation, self-modifying/self-compiling kernel code, and IPv4/DNS/TCP/HTTP web browsing.
 
+## Helping the Apple Silicon Community
+This project doubles as a tiny, single-purpose `no_std` bring-up test harness to help test early M5 hardware (`ADT`, framebuffer, SMP, timers, NVMe/USB) without dragging in a full Linux desktop:
+- [Asahi Linux](https://asahilinux.org/) — upstream Apple Silicon Linux bring-up
+- [`m1n1`](https://github.com/AsahiLinux/m1n1) — open-source Apple Silicon bootloader & experimentation playground
+- [Aurora Silicon](https://github.com/AuroraSilicon) — community-driven bring-up effort for newer Apple Silicon (M3–M6)
+- [Linux Mainline Kernel](https://github.com/torvalds/linux) — upstream ARM64 / Apple Silicon device tree & drivers
+
 ## Build & Run
 Requirements: `clang`, `lld` (`ld.lld`), `llvm-objcopy`, `qemu-system-aarch64`.
 
