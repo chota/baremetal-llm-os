@@ -34,4 +34,22 @@ static inline int tokenizer_mount(const void *model_base, tokenizer_view_t *out)
     return 0;
 }
 
+/*
+ * Look up a sub-token index in vocab_ids[0..vocab_count-1], returning its
+ * full vocabulary token ID via tok_to_sub when available.
+ */
+static inline int32_t tokenizer_lookup_id(const tokenizer_view_t *tok, uint32_t sub_idx) {
+    if (!tok || !tok->vocab_ids || sub_idx >= tok->vocab_count) {
+        return -1;
+    }
+    return tok->vocab_ids[sub_idx];
+}
+
+static inline int32_t tokenizer_id_to_sub(const tokenizer_view_t *tok, uint32_t token_id) {
+    if (!tok || !tok->tok_to_sub || token_id >= tok->sub_count) {
+        return -1;
+    }
+    return tok->tok_to_sub[token_id];
+}
+
 #endif /* TOKENIZER_H */

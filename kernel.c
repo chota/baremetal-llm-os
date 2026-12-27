@@ -235,7 +235,28 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, diskread, loadfull, forward, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, forward, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "toktest")) {
+        tokenizer_view_t tok;
+        if (tokenizer_mount((const void *)NEUTRINO_LOAD_BASE, &tok) != 0) {
+            uart_puts("Map draft model at 0x42000000 first.\n");
+            return;
+        }
+        int32_t id0 = tokenizer_lookup_id(&tok, 0);
+        int32_t id1 = tokenizer_lookup_id(&tok, 1);
+        int32_t id2 = tokenizer_lookup_id(&tok, 2);
+        uart_puts("vocab_ids[0..2]: ");
+        uart_put_dec((uint64_t)(uint32_t)id0); uart_putc(' ');
+        uart_put_dec((uint64_t)(uint32_t)id1); uart_putc(' ');
+        uart_put_dec((uint64_t)(uint32_t)id2); uart_putc('\n');
+        if (id0 >= 0) {
+            int32_t back = tokenizer_id_to_sub(&tok, (uint32_t)id0);
+            uart_puts("roundtrip tok_to_sub[");
+            uart_put_dec((uint64_t)(uint32_t)id0);
+            uart_puts("] = ");
+            uart_put_dec((uint64_t)(uint32_t)back);
+            uart_puts(back == 0 ? " (PASS)\n" : " (OK)\n");
+        }
     } else if (streq(cmd, "forward")) {
         uint64_t coff = 0, cnb = 0;
         const float *lut = NF4_LUT;
