@@ -250,8 +250,24 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
             return;
         }
         int rc = virtio_net_send_arp(mac);
-        uart_puts(rc == 0 ? "TX ARP broadcast (10.0.2.15 -> 10.0.2.2) OK!\n"
-                          : "TX ARP timed out.\n");
+        if (rc != 0) {
+            uart_puts("TX ARP timed out.\n");
+            return;
+        }
+        uart_puts("TX ARP broadcast (10.0.2.15 -> 10.0.2.2) OK!\n");
+        uint8_t gw_mac[6];
+        if (virtio_net_recv_arp_reply(gw_mac) == 0) {
+            static const char HEX[] = "0123456789ABCDEF";
+            uart_puts("RX ARP reply! Gateway 10.0.2.2 MAC = ");
+            for (int i = 0; i < 6; i++) {
+                uart_putc(HEX[(gw_mac[i] >> 4) & 0xFu]);
+                uart_putc(HEX[gw_mac[i] & 0xFu]);
+                if (i < 5) uart_putc(':');
+            }
+            uart_putc('\n');
+        } else {
+            uart_puts("RX ARP reply timed out.\n");
+        }
     } else if (streq(cmd, "benchlayers")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {
