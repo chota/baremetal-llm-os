@@ -1,18 +1,26 @@
 # `baremetal-llm-os`
 
-A freestanding AArch64 bare-metal OS prototype inspired by `llm.asm` and `NightRun`, targeting **QEMU `virt`** first with a thin **`m1n1` / XNU `boot_args_t`** entry stub at exact offset `0x800` for future Apple Silicon (M5) bring-up.
+> *I thought it was unfair that `x86_64` users were having all the fun with `llm.asm`.*
 
-## What Works Today (Verified in QEMU)
-- **Boot & Safety:** `boot.S` enables FP/SIMD (NEON) at EL1, installs `VBAR_EL1` fault reporting (`[FAULT] ESR=... ELR=...`), wakes secondary cores via `PSCI_CPU_ON_64` (4-core SMP), and compiles with `-mstrict-align`.
-- **Graphics:** `ramfb.h` configures an `800×600 XRGB8888` linear framebuffer via QEMU `fw_cfg` with a 5×7 bitmap font (`font.h`), dashboard UI, and live scrolling console.
+A freestanding **AArch64** bare-metal OS prototype inspired by [`llm.asm`](https://github.com/alesha-pro/llm.asm) and [`NightRun`](https://github.com/hardrave/NIGHTRUN) — built to boot cleanly in **QEMU `virt`** today with a thin **`m1n1` / XNU `boot_args_t`** entry stub at exact offset `0x800` for future **Apple Silicon (M5)** bring-up.
+
+## Highlights (All Verified in QEMU)
+- **Boot & Safety:** `boot.S` enables FP/SIMD (NEON) at EL1, installs `VBAR_EL1` fault reporting (`[FAULT] ESR=... ELR=...`), wakes secondary cores via `PSCI_CPU_ON_64` (**4-core SMP**), and compiles with `-mstrict-align`.
+- **Apple Silicon Ready:** `m1n1_entry` sits at exact binary offset **`0x800`** (`x0` → `boot_args_t`). `make kernel.bin` exports a **60 KB** raw binary ready to concatenate onto `m1n1`.
+- **Graphics:** `ramfb.h` configures an **`800×600 XRGB8888`** linear framebuffer via QEMU `fw_cfg` with a 5×7 bitmap font (`font.h`), live dashboard UI, and scrolling console.
 - **Persistent Disk:** `virtio_blk.h` implements polled VirtIO-MMIO v1/v2 512-byte sector reads and writes. `save <text>` / `load` persist across cold QEMU reboots on `os-store.img` (`LLMOS001`).
+- **Bidirectional Networking:** `virtio_net.h` implements polled VirtIO-MMIO RX queue 0 + TX queue 1, reads the NIC's 6-byte MAC (`52:54:00:12:34:56`), and completes a live **ARP request/reply roundtrip** with QEMU's gateway (`10.0.2.2` → `52:55:0A:00:02:02`).
 - **Memory & Capabilities:** NightRun-style 16 MiB bump arena (`arena.h`) and Blood-inspired module capability registry (`caps.h`).
 - **Neutrino-2 Integration:**
-  - `neutrino.h` reads both `FEAG3M01` (131 MB draft, 90 tensors) and `FV51MAC1` (4.5 GB full target, 1,149 tensors).
-  - `loadfull` streams all 242 sectors of the 123 KB `FV51MAC1` JSON header off disk in **5.9 ms**.
+  - `neutrino.h` reads both `FEAG3M01` (131 MB draft, 90 tensors) and `FV51MAC1` (4.5 GB full target, **1,149 tensors**).
+  - `loadfull` streams all 242 sectors of the 123 KB `FV51MAC1` JSON header off the 4.5 GB `virtio-blk` disk in **5.9 ms**.
   - `centroids` reads Neutrino-2's real custom symmetric `nf4_centroids` (`±0.128..±2.732`) straight from RAM.
-  - `layer0` streams `L00.Q.attn_in` off the 4.5 GB disk and runs `tf_forward_step()` (`RMSNorm + KV cache + Softmax + SwiGLU + Argmax`).
+  - `layer0` / `benchlayers` stream real `L00..L02` tensors off the 4.5 GB disk through `tf_forward_step()` (**2.4 ms total**).
   - `tokenizer.h` mounts `vocab_ids` (`32,826`) and `tok_to_sub` (`200,058`) zero-copy with verified roundtrip lookup (`toktest`).
+
+## Current Scope (Honest Status)
+- **What works today:** Graphical boot, 4-core SMP, hardware discovery, cross-reboot disk persistence, bidirectional Ethernet ARP, real Neutrino-2 disk streaming & header/centroid/vocab inspection, freestanding `ops.h` & `nf4_dot_lut()`, and a single-step prototype forward pass.
+- **Not built yet:** Full multi-layer Neutrino-2 text generation, self-modifying/self-compiling kernel code, and IPv4/DNS/TCP/HTTP web browsing.
 
 ## Build & Run
 Requirements: `clang`, `lld` (`ld.lld`), `llvm-objcopy`, `qemu-system-aarch64`.
@@ -35,13 +43,14 @@ make run-full     # 800x600 window + os-store.img + 4.5 GB model (virtio-blk)
 | `hw` | Live hardware discovery (CPUs, `ramfb`, `virtio-blk`, `virtio-net` + MAC, arena, store, model) |
 | `caps` | Blood-style module capability (`needs`) registry |
 | `cores` | Wake secondary CPUs via `PSCI_CPU_ON_64` and report count |
-| `save <text>` / `load` | Persist/recall text across reboots on `os-store.img` |
+| `netping` | Send ARP broadcast and receive gateway reply MAC over `virtio-net` |
+| `save <text>` / `load` | Persist/recall text across cold reboots on `os-store.img` |
 | `arena` | Show KV cache & scratch arena usage (`0x4B000000`, 16 MiB) |
 | `model` / `tensors` / `peek` | Inspect mapped Neutrino-2 header, tensor list, and `nf4_centroids` offset |
 | `centroids` | Print live symmetric `nf4_centroids` floats from RAM |
 | `mount` / `toktest` | Zero-copy mount of `vocab_ids`/`tok_to_sub` + roundtrip check |
 | `diskread` / `loadfull` | Read sector 0 (`FV51MAC1`) / stream all 1,149 tensors off disk |
-| `layer0` / `benchlayers` / `forward` | Run `tf_forward_step()` over real Neutrino-2 NF4 bytes (`L00..L02` streamed in **2.4 ms**) |
+| `layer0` / `benchlayers` / `forward` | Run `tf_forward_step()` over real Neutrino-2 NF4 bytes |
 | `nf4` / `ops` / `bench` / `gen` | Math self-tests, live NF4 benchmark, and softmax demo |
 | `halt` | Put the CPU to sleep (`wfe`) |
 
