@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="baremetal-llm-os" width="720">
+</p>
+
 # `baremetal-llm-os`
 
 > *I thought it was unfair that `x86_64` users were having all the fun with `llm.asm`.*

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 140" width="720" height="140" role="img" aria-label="baremetal-llm-os">
+  <defs>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#22C55E"/>
+    </linearGradient>
+  </defs>
+  <rect width="720" height="140" rx="14" fill="#0F172A"/>
+  <rect x="1" y="1" width="718" height="138" rx="13" fill="none" stroke="#1E293B" stroke-width="2"/>
+  <rect x="36" y="34" width="72" height="72" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1.5"/>
+  <!-- Minimalist chip / bare-metal core mark -->
+  <rect x="52" y="50" width="40" height="40" rx="6" fill="#0F172A" stroke="url(#accent)" stroke-width="2"/>
+  <rect x="64" y="62" width="16" height="16" rx="2" fill="#38BDF8" opacity="0.85"/>
+  <circle cx="96" cy="46" r="3.5" fill="#22C55E"/>
+  <!-- Pins -->
+  <path d="M46 58h6M46 70h6M46 82h6M92 58h6M92 70h6M92 82h6M60 44v6M72 44v6M84 44v6M60 90v6M72 90v6M84 90v6" stroke="#475569" stroke-width="2" stroke-linecap="round"/>
+  <!-- Wordmark -->
+  <text x="132" y="72" fill="#F8FAFC" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="34" font-weight="700" letter-spacing="-0.5">baremetal-llm-os</text>
+  <text x="134" y="99" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14" letter-spacing="0.8">AArch64 · m1n1 (0x800) · QEMU virt · Neutrino-2</text>
+</svg>
