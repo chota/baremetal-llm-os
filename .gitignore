@@ -1,5 +1,6 @@
 *.o
 kernel.elf
+kernel.bin
 os-store.img
 virt.dtb
 qemu_int.log
