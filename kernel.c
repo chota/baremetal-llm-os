@@ -231,7 +231,26 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, info, store, save <txt>, load, arena, cores, model, tensors, peek, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "centroids")) {
+        uint64_t off = 0, nb = 0;
+        if (neutrino_find_tensor((const void *)NEUTRINO_LOAD_BASE, "nf4_centroids", &off, &nb) != 0 || nb < 64) {
+            uart_puts("nf4_centroids not found (map model at 0x42000000).\n");
+            return;
+        }
+        const float *c = (const float *)(NEUTRINO_LOAD_BASE + off);
+        uart_puts("Real Neutrino-2 nf4_centroids (16 floats, x1000):\n  ");
+        for (int i = 0; i < 16; i++) {
+            int v = (int)(c[i] * 1000.0f);
+            if (v < 0) {
+                uart_putc('-');
+                v = -v;
+            }
+            uart_put_dec((uint64_t)v);
+            if (i < 15) uart_putc(' ');
+            if (i == 7) uart_puts("\n  ");
+        }
+        uart_putc('\n');
     } else if (starts_with(cmd, "save ")) {
         const char *txt = cmd + 5;
         char *dst = (char *)(QEMU_STORE_BASE + sizeof(store_header_t));
