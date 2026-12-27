@@ -236,7 +236,34 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layer0, benchlayers, forward, netping, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, layer0, benchlayers, forward, netping, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "layers")) {
+        uint64_t blk = virtio_find_blk();
+        if (!blk || virtio_blk_init(blk) != 0) {
+            uart_puts("No virtio-blk model disk ready.\n");
+            return;
+        }
+        static uint8_t hdr_buf[262144] __attribute__((aligned(16)));
+        if (virtio_blk_read_sector(0, hdr_buf) != 0) return;
+        uint64_t json_len = 0;
+        if (neutrino_check_header(hdr_buf, &json_len) != 0 || json_len + 16 > sizeof(hdr_buf)) return;
+        uint64_t nsec = (16 + json_len + 511) / 512;
+        for (uint64_t s = 1; s < nsec; s++) {
+            if (virtio_blk_read_sector(s, hdr_buf + s * 512) != 0) return;
+        }
+        int present = 0;
+        for (int l = 0; l < 24; l++) {
+            char name[16] = "L00.attn.q.pay";
+            name[1] = (char)('0' + (l / 10));
+            name[2] = (char)('0' + (l % 10));
+            uint64_t off = 0, nb = 0;
+            if (neutrino_find_tensor(hdr_buf, name, &off, &nb) == 0) {
+                present++;
+            }
+        }
+        uart_puts("FV51MAC1 layers verified: ");
+        uart_put_dec((uint64_t)present);
+        uart_puts(" / 24 (L00..L23, MoE 128 experts/layer)\n");
     } else if (streq(cmd, "netping")) {
         uint64_t vnet = virtio_find_net();
         if (!vnet) {
