@@ -32,7 +32,7 @@ make run-full     # 800x600 window + os-store.img + 4.5 GB model (virtio-blk)
 | Command | Purpose |
 | --- | --- |
 | `help` | List available commands |
-| `hw` | Live hardware discovery (CPUs, `ramfb`, `virtio-blk`, arena, store, model) |
+| `hw` | Live hardware discovery (CPUs, `ramfb`, `virtio-blk`, `virtio-net` + MAC, arena, store, model) |
 | `caps` | Blood-style module capability (`needs`) registry |
 | `cores` | Wake secondary CPUs via `PSCI_CPU_ON_64` and report count |
 | `save <text>` / `load` | Persist/recall text across reboots on `os-store.img` |
@@ -41,7 +41,7 @@ make run-full     # 800x600 window + os-store.img + 4.5 GB model (virtio-blk)
 | `centroids` | Print live symmetric `nf4_centroids` floats from RAM |
 | `mount` / `toktest` | Zero-copy mount of `vocab_ids`/`tok_to_sub` + roundtrip check |
 | `diskread` / `loadfull` | Read sector 0 (`FV51MAC1`) / stream all 1,149 tensors off disk |
-| `layer0` / `forward` | Run `tf_forward_step()` over real Neutrino-2 NF4 bytes |
+| `layer0` / `benchlayers` / `forward` | Run `tf_forward_step()` over real Neutrino-2 NF4 bytes (`L00..L02` streamed in **2.4 ms**) |
 | `nf4` / `ops` / `bench` / `gen` | Math self-tests, live NF4 benchmark, and softmax demo |
 | `halt` | Put the CPU to sleep (`wfe`) |
 
