@@ -15,6 +15,7 @@
 #include "tokenizer.h"
 #include "virtio_net.h"
 #include "moe.h"
+#include "embed.h"
 
 // QEMU virt PL011 UART0 base address
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
@@ -237,7 +238,40 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, layer0, benchlayers, forward, netping, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, layer0, benchlayers, forward, netping, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "embed")) {
+        uint64_t blk = virtio_find_blk();
+        if (!blk || virtio_blk_init(blk) != 0) {
+            uart_puts("No virtio-blk model disk ready.\n");
+            return;
+        }
+        static uint8_t hdr_buf[262144] __attribute__((aligned(16)));
+        if (virtio_blk_read_sector(0, hdr_buf) != 0) return;
+        uint64_t json_len = 0;
+        if (neutrino_check_header(hdr_buf, &json_len) != 0 || json_len + 16 > sizeof(hdr_buf)) return;
+        uint64_t nsec = (16 + json_len + 511) / 512;
+        for (uint64_t s = 1; s < nsec; s++) {
+            if (virtio_blk_read_sector(s, hdr_buf + s * 512) != 0) return;
+        }
+        embed_index_t idx = {0, 0};
+        uint64_t nb = 0;
+        if (neutrino_find_tensor(hdr_buf, "embed.tier_of_tok", &idx.tier_off, &nb) != 0 ||
+            neutrino_find_tensor(hdr_buf, "embed.row_of_tok", &idx.row_off, &nb) != 0) {
+            uart_puts("embed tables not found.\n");
+            return;
+        }
+        static const uint32_t IDS[4] = { 0, 1, 2, 100 };
+        uart_puts("Tiered embed lookup (real 4.5 GB disk):\n");
+        for (int i = 0; i < 4; i++) {
+            uint8_t tier = 0;
+            uint32_t row = 0;
+            if (embed_read_tok_meta(&idx, IDS[i], &tier, &row) == 0) {
+                uart_puts("  tok="); uart_put_dec(IDS[i]);
+                uart_puts(" -> tier="); uart_put_dec(tier);
+                uart_puts(" row="); uart_put_dec(row);
+                uart_putc('\n');
+            }
+        }
     } else if (streq(cmd, "route")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {
