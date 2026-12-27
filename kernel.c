@@ -145,14 +145,30 @@ static int streq(const char *a, const char *b) {
 }
 
 static volatile uint32_t g_online_cores = 1;
+static volatile uint32_t g_smp_go = 0;
+static volatile uint32_t g_smp_done = 0;
+static volatile float    g_smp_partial[4];
+static const uint8_t    *g_smp_w = 0;
+static const float      *g_smp_x = 0;
+static const float      *g_smp_lut = 0;
 static uint8_t g_sec_stacks[3][4096] __attribute__((aligned(16)));
 extern void secondary_entry(void);
 
 void secondary_main(void) {
+    uint64_t id = read_mpidr();
     __asm__ volatile("dsb sy" ::: "memory");
     __atomic_fetch_add(&g_online_cores, 1u, __ATOMIC_SEQ_CST);
     for (;;) {
-        __asm__ volatile("wfe");
+        if (__atomic_load_n(&g_smp_go, __ATOMIC_SEQ_CST) != 0 && id < 4 && g_smp_w && g_smp_x && g_smp_lut) {
+            float acc = 0.0f;
+            for (uint32_t r = 0; r < 256; r++) {
+                acc += nf4_dot_neon(g_smp_w + (id * 256u + r) * 64ULL, g_smp_x, 128, 0.25f, g_smp_lut);
+            }
+            g_smp_partial[id] = acc;
+            __atomic_fetch_add(&g_smp_done, 1u, __ATOMIC_SEQ_CST);
+            while (__atomic_load_n(&g_smp_go, __ATOMIC_SEQ_CST) != 0) {}
+        }
+        __asm__ volatile("yield");
     }
 }
 
@@ -242,7 +258,40 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, embedvec, head, fermion, infer, layer0, benchlayers, forward, netping, ping, dns, http, jit, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, smpbench, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, embedvec, head, fermion, infer, layer0, benchlayers, forward, netping, ping, dns, http, jit, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "smpbench")) {
+        uint64_t jlen = 0;
+        const float *lut = NF4_LUT;
+        uint64_t coff = 0, cnb = 0;
+        if (neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &jlen) == 0 &&
+            neutrino_find_tensor((const void *)NEUTRINO_LOAD_BASE, "nf4_centroids", &coff, &cnb) == 0 && cnb >= 64) {
+            lut = (const float *)(NEUTRINO_LOAD_BASE + coff);
+        }
+        wake_secondary_cores();
+        static float x[128];
+        for (uint32_t i = 0; i < 128; i++) x[i] = 0.01f * (float)(i + 1);
+        g_smp_w   = (const uint8_t *)(NEUTRINO_LOAD_BASE + 1000000ULL);
+        g_smp_x   = x;
+        g_smp_lut = lut;
+        __atomic_store_n(&g_smp_done, 0u, __ATOMIC_SEQ_CST);
+        uint64_t t0 = read_cntvct();
+        __atomic_store_n(&g_smp_go, 1u, __ATOMIC_SEQ_CST);
+        /* Primary core 0 computes slice 0 (256 x 128) while cores 1..3 compute slices 1..3 */
+        float acc0 = 0.0f;
+        for (uint32_t r = 0; r < 256; r++) {
+            acc0 += nf4_dot_neon(g_smp_w + (uint64_t)r * 64ULL, x, 128, 0.25f, lut);
+        }
+        g_smp_partial[0] = acc0;
+        while (__atomic_load_n(&g_smp_done, __ATOMIC_SEQ_CST) < (g_online_cores - 1u)) {}
+        uint64_t dt = read_cntvct() - t0;
+        __atomic_store_n(&g_smp_go, 0u, __ATOMIC_SEQ_CST);
+        uint64_t freq = read_cntfrq();
+        uint64_t usec = freq ? (dt * 1000000ULL) / freq : 0;
+        uart_puts("4-core SMP NEON bench (1024 x 128 NF4 dots across ");
+        uart_put_dec(g_online_cores);
+        uart_puts(" cores): ");
+        uart_put_dec(usec);
+        uart_puts(" us\n");
     } else if (streq(cmd, "fermion")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {
