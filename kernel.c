@@ -546,6 +546,7 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     } else if (streq(cmd, "hw")) {
         wake_secondary_cores();
         uint64_t vblk = virtio_find_blk();
+        uint64_t vnet = virtio_find_net();
         uint64_t jlen = 0;
         int has_model = (neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &jlen) == 0);
         uart_puts("=== HARDWARE DISCOVERY ===\n");
@@ -556,6 +557,8 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
         uart_puts(g_fb_ready ? "ramfb 800x600 XRGB8888 @ 0x4C000000\n" : "none\n");
         uart_puts("  VirtIO-blk  : ");
         uart_puts(vblk ? "detected @ virtio-mmio\n" : "none\n");
+        uart_puts("  VirtIO-net  : ");
+        uart_puts(vnet ? "detected @ virtio-mmio\n" : "none\n");
         uart_puts("  KV Arena    : 16 MiB @ 0x4B000000\n");
         uart_puts("  Store       : LLMOS001 16 MiB @ 0x41000000\n");
         uart_puts("  Model RAM   : ");

@@ -12,6 +12,7 @@
 #define VIRTIO_MMIO_STRIDE    0x200ULL
 #define VIRTIO_MMIO_COUNT     32
 #define VIRTIO_MAGIC          0x74726976u
+#define VIRTIO_ID_NET         1u
 #define VIRTIO_ID_BLOCK       2u
 
 /* VirtIO-MMIO register offsets (32-bit words) */
@@ -87,14 +88,22 @@ static volatile uint8_t         g_vblk_status           __attribute__((aligned(1
 static uint64_t g_vblk_base = 0;
 static uint16_t g_vblk_last_used = 0;
 
-static inline uint64_t virtio_find_blk(void) {
+static inline uint64_t virtio_find_device(uint32_t device_id) {
     for (uint32_t i = 0; i < VIRTIO_MMIO_COUNT; i++) {
         volatile uint32_t *base = (volatile uint32_t *)(VIRTIO_MMIO_BASE + (uint64_t)i * VIRTIO_MMIO_STRIDE);
-        if (base[VIO_REG_MAGIC] == VIRTIO_MAGIC && base[VIO_REG_DEVICE_ID] == VIRTIO_ID_BLOCK) {
+        if (base[VIO_REG_MAGIC] == VIRTIO_MAGIC && base[VIO_REG_DEVICE_ID] == device_id) {
             return (uint64_t)base;
         }
     }
     return 0;
+}
+
+static inline uint64_t virtio_find_blk(void) {
+    return virtio_find_device(VIRTIO_ID_BLOCK);
+}
+
+static inline uint64_t virtio_find_net(void) {
+    return virtio_find_device(VIRTIO_ID_NET);
 }
 
 static inline int virtio_blk_init(uint64_t base_addr) {
