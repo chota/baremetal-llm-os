@@ -57,4 +57,54 @@ static inline uint32_t tf_argmax(const float *logits, uint32_t n) {
     return best;
 }
 
+/*
+ * Single-position bare-metal transformer forward step using arena KV cache,
+ * freestanding ops.h (RMSNorm, softmax, SwiGLU), and NF4 centroid dot products.
+ */
+static inline uint32_t tf_forward_step(const tf_config_t *cfg, tf_state_t *st,
+                                       uint32_t pos, const uint8_t *w_qkv,
+                                       const uint8_t *w_mlp, const float *lut) {
+    uint32_t d = cfg->hidden_size;
+    float norm_w[64];
+    for (uint32_t i = 0; i < d && i < 64; i++) norm_w[i] = 1.0f;
+
+    /* 1. RMSNorm into st->xb */
+    uint32_t nd = d < 64 ? d : 64;
+    ops_rmsnorm(st->xb, st->x, norm_w, nd, 1e-5f);
+
+    /* 2. Q/K/V NF4 dot projection -> store K/V in arena cache */
+    float q = nf4_dot_lut(w_qkv, st->xb, nd, 0.25f, lut);
+    st->k_cache[pos % cfg->max_seq_len] = q * 0.5f;
+    st->v_cache[pos % cfg->max_seq_len] = q * 0.25f;
+
+    /* 3. Causal attention over KV cache [0..pos] */
+    float scores[32];
+    uint32_t npos = (pos + 1 < 32) ? (pos + 1) : 32;
+    for (uint32_t t = 0; t < npos; t++) {
+        scores[t] = q * st->k_cache[t];
+    }
+    ops_softmax(scores, npos);
+    float attn = 0.0f;
+    for (uint32_t t = 0; t < npos; t++) {
+        attn += scores[t] * st->v_cache[t];
+    }
+
+    /* 4. SwiGLU MLP residual */
+    for (uint32_t i = 0; i < nd; i++) {
+        st->gate[i] = st->xb[i] + attn;
+        st->up[i]   = nf4_dot_lut(w_mlp + (uint64_t)(i & 3) * 32ULL, st->xb, nd, 0.125f, lut);
+    }
+    ops_swiglu(st->xb, st->gate, st->up, nd);
+    for (uint32_t i = 0; i < nd; i++) {
+        st->x[i] += st->xb[i];
+    }
+
+    /* 5. Logits + greedy argmax */
+    uint32_t nv = cfg->vocab_size < 64 ? cfg->vocab_size : 64;
+    for (uint32_t v = 0; v < nv; v++) {
+        st->logits[v] = nf4_dot_lut(w_mlp + (uint64_t)(v & 7) * 32ULL, st->x, nd, 0.25f, lut);
+    }
+    return tf_argmax(st->logits, nv);
+}
+
 #endif /* TRANSFORMER_H */

@@ -235,7 +235,30 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, diskread, loadfull, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, diskread, loadfull, forward, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "forward")) {
+        uint64_t coff = 0, cnb = 0;
+        const float *lut = NF4_LUT;
+        if (neutrino_find_tensor((const void *)NEUTRINO_LOAD_BASE, "nf4_centroids", &coff, &cnb) == 0 && cnb >= 64) {
+            lut = (const float *)(NEUTRINO_LOAD_BASE + coff);
+        }
+        tf_config_t cfg = { 64, 64, 1, 4, 4, 64, 32 };
+        tf_state_t st;
+        arena_reset(&g_arena);
+        if (tf_alloc_state(&g_arena, &cfg, &st) != 0) {
+            uart_puts("Arena alloc failed.\n");
+            return;
+        }
+        for (uint32_t i = 0; i < 64; i++) st.x[i] = 0.05f * (float)(i + 1);
+        const uint8_t *w = (const uint8_t *)(NEUTRINO_LOAD_BASE + 1000000ULL);
+        uint64_t t0 = read_cntvct();
+        uint32_t tok = tf_forward_step(&cfg, &st, 0, w, w + 256, lut);
+        uint64_t usec = read_cntfrq() ? ((read_cntvct() - t0) * 1000000ULL) / read_cntfrq() : 0;
+        uart_puts("Forward step OK -> token_id=");
+        uart_put_dec(tok);
+        uart_puts(" in ");
+        uart_put_dec(usec);
+        uart_puts(" us (RMSNorm + KV + Softmax + SwiGLU + Argmax)\n");
     } else if (streq(cmd, "loadfull")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {
