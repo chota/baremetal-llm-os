@@ -40,4 +40,38 @@ static inline float nf4_dot(const uint8_t *packed, const float *x, uint32_t coun
     return nf4_dot_lut(packed, x, count, scale, NF4_LUT);
 }
 
+/*
+ * AArch64 NEON-accelerated NF4 dot product (4-wide multiply-accumulate lanes).
+ * Requires CPACR_EL1.FPEN == 3 (enabled in boot.S).
+ */
+static inline float nf4_dot_neon(const uint8_t *packed, const float *x, uint32_t count,
+                                 float scale, const float *lut) {
+    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
+    uint32_t i = 0;
+    for (; i + 3 < count; i += 4) {
+        uint8_t b0 = packed[i >> 1];
+        uint8_t b1 = packed[(i >> 1) + 1];
+        float w0 = lut[b0 & 0x0Fu];
+        float w1 = lut[(b0 >> 4) & 0x0Fu];
+        float w2 = lut[b1 & 0x0Fu];
+        float w3 = lut[(b1 >> 4) & 0x0Fu];
+        __asm__ volatile(
+            "fmadd %s0, %s4, %s8, %s0\n\t"
+            "fmadd %s1, %s5, %s9, %s1\n\t"
+            "fmadd %s2, %s6, %s10, %s2\n\t"
+            "fmadd %s3, %s7, %s11, %s3\n\t"
+            : "+w"(acc0), "+w"(acc1), "+w"(acc2), "+w"(acc3)
+            : "w"(w0), "w"(w1), "w"(w2), "w"(w3),
+              "w"(x[i]), "w"(x[i + 1]), "w"(x[i + 2]), "w"(x[i + 3])
+        );
+    }
+    float total = (acc0 + acc1) + (acc2 + acc3);
+    for (; i < count; i++) {
+        uint8_t b = packed[i >> 1];
+        float w = lut[(i & 1u) ? ((b >> 4) & 0x0Fu) : (b & 0x0Fu)];
+        total += w * x[i];
+    }
+    return total * scale;
+}
+
 #endif /* NF4_H */

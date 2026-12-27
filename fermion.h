@@ -38,4 +38,17 @@ static inline int fermion_read_lut_sample(uint64_t lut_off, int8_t out4[4]) {
     return 0;
 }
 
+/* Decode 4 weights from a 1024-entry int8 codebook (exp_lut_i8 / vocab_lut_i8). */
+static inline int fermion_decode_lut4(uint64_t lut_off, uint32_t code_idx,
+                                      float scale, float out4[4]) {
+    static uint8_t sec[512] __attribute__((aligned(16)));
+    uint64_t abs_off = lut_off + (uint64_t)(code_idx & 1023u) * 4ULL;
+    if (virtio_blk_read_sector(abs_off / 512, sec) != 0) return -1;
+    uint32_t in_sec = (uint32_t)(abs_off % 512);
+    for (int i = 0; i < 4; i++) {
+        out4[i] = (float)((int8_t)sec[in_sec + (uint32_t)i]) * scale;
+    }
+    return 0;
+}
+
 #endif /* FERMION_H */
