@@ -11,6 +11,8 @@
 #include "psci.h"
 #include "fdt.h"
 #include "caps.h"
+#include "transformer.h"
+#include "tokenizer.h"
 
 // QEMU virt PL011 UART0 base address
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
@@ -233,7 +235,30 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "mount")) {
+        tokenizer_view_t tok;
+        if (tokenizer_mount((const void *)NEUTRINO_LOAD_BASE, &tok) == 0) {
+            uart_puts("Tokenizer mounted (zero-copy): vocab_ids=");
+            uart_put_dec(tok.vocab_count);
+            uart_puts(" tok_to_sub=");
+            uart_put_dec(tok.sub_count);
+            uart_putc('\n');
+        } else {
+            uart_puts("Tokenizer mount failed (map draft model at 0x42000000)\n");
+        }
+        tf_config_t cfg = { 2304, 9216, 3, 24, 8, 32826, 32 };
+        tf_state_t st;
+        arena_reset(&g_arena);
+        if (tf_alloc_state(&g_arena, &cfg, &st) == 0) {
+            uart_puts("KV arena allocated: ");
+            uart_put_dec(g_arena.used);
+            uart_puts(" / ");
+            uart_put_dec(g_arena.size);
+            uart_puts(" bytes\n");
+        } else {
+            uart_puts("KV arena alloc exceeded 16 MiB\n");
+        }
     } else if (streq(cmd, "caps")) {
         uart_puts("=== MODULE CAPABILITIES (Blood-style needs) ===\n");
         for (uint32_t i = 0; i < KERNEL_CAPS_COUNT; i++) {
