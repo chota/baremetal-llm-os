@@ -240,7 +240,28 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, infer, layer0, benchlayers, forward, netping, ping, http, jit, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, infer, layer0, benchlayers, forward, netping, ping, dns, http, jit, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "dns")) {
+        uint64_t vnet = virtio_find_net();
+        if (!vnet) { uart_puts("No virtio-net NIC.\n"); return; }
+        uint8_t src_mac[6], gw_mac[6], out_ip[4];
+        virtio_net_read_mac(vnet, src_mac);
+        if (virtio_net_init(vnet) != 0) { uart_puts("NIC init failed.\n"); return; }
+        if (virtio_net_send_arp(src_mac) != 0 || virtio_net_recv_arp_reply(gw_mac) != 0) {
+            uart_puts("ARP failed.\n");
+            return;
+        }
+        uint8_t src_ip[4] = { 10, 0, 2, 15 };
+        uint8_t dns_ip[4] = { 10, 0, 2, 3 };
+        if (net_dns_resolve(src_mac, gw_mac, src_ip, dns_ip, "example.com", out_ip) == 0) {
+            uart_puts("DNS example.com -> ");
+            uart_put_dec(out_ip[0]); uart_putc('.');
+            uart_put_dec(out_ip[1]); uart_putc('.');
+            uart_put_dec(out_ip[2]); uart_putc('.');
+            uart_put_dec(out_ip[3]); uart_putc('\n');
+        } else {
+            uart_puts("DNS query failed/timed out.\n");
+        }
     } else if (streq(cmd, "http")) {
         uint64_t vnet = virtio_find_net();
         if (!vnet) { uart_puts("No virtio-net NIC.\n"); return; }

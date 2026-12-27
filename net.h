@@ -246,4 +246,87 @@ static inline int net_tcp_http_get(const uint8_t src_mac[6], const uint8_t dst_m
     return -5;
 }
 
+/*
+ * Minimal UDP + DNS A-record query against QEMU SLIRP DNS (10.0.2.3:53).
+ * Resolves simple ASCII hostnames like "example.com" to an IPv4 address.
+ */
+static inline int net_dns_resolve(const uint8_t src_mac[6], const uint8_t dst_mac[6],
+                                  const uint8_t src_ip[4], const uint8_t dns_ip[4],
+                                  const char *hostname, uint8_t out_ip[4]) {
+    for (uint32_t i = 0; i < sizeof(g_vnet_txbuf); i++) g_vnet_txbuf[i] = 0;
+    uint8_t *eth = g_vnet_txbuf + VNET_HDR_LEN;
+    for (int i = 0; i < 6; i++) { eth[i] = dst_mac[i]; eth[6 + i] = src_mac[i]; }
+    eth[12] = 0x08; eth[13] = 0x00;
+
+    uint8_t *dns = eth + 14 + 20 + 8;
+    dns[0] = 0x12; dns[1] = 0x34; /* Transaction ID */
+    dns[2] = 0x01; dns[3] = 0x00; /* RD=1 standard query */
+    dns[4] = 0x00; dns[5] = 0x01; /* QDCOUNT=1 */
+
+    uint16_t qpos = 12;
+    const char *p = hostname;
+    while (*p && qpos < 60) {
+        uint16_t len_pos = qpos++;
+        uint8_t lab_len = 0;
+        while (*p && *p != '.' && qpos < 62) {
+            dns[qpos++] = (uint8_t)*p++;
+            lab_len++;
+        }
+        dns[len_pos] = lab_len;
+        if (*p == '.') p++;
+    }
+    dns[qpos++] = 0x00;
+    dns[qpos++] = 0x00; dns[qpos++] = 0x01; /* QTYPE = A */
+    dns[qpos++] = 0x00; dns[qpos++] = 0x01; /* QCLASS = IN */
+
+    uint16_t udp_len = (uint16_t)(8u + qpos);
+    uint8_t *udp = eth + 14 + 20;
+    udp[0] = 0xC0; udp[1] = 0x01; /* sport 49153 */
+    udp[2] = 0x00; udp[3] = 53;   /* dport 53 */
+    udp[4] = (uint8_t)(udp_len >> 8); udp[5] = (uint8_t)(udp_len & 0xFF);
+    udp[6] = 0; udp[7] = 0; /* checksum optional in IPv4 UDP */
+
+    uint16_t ip_len = (uint16_t)(20u + udp_len);
+    uint8_t *ip = eth + 14;
+    ip[0] = 0x45; ip[1] = 0x00;
+    ip[2] = (uint8_t)(ip_len >> 8); ip[3] = (uint8_t)(ip_len & 0xFF);
+    ip[6] = 0x40; ip[8] = 64; ip[9] = 17; /* UDP */
+    for (int i = 0; i < 4; i++) { ip[12 + i] = src_ip[i]; ip[16 + i] = dns_ip[i]; }
+    uint16_t ics = ip_checksum(ip, 20);
+    ip[10] = (uint8_t)(ics >> 8); ip[11] = (uint8_t)(ics & 0xFF);
+
+    virtio_net_repost_rx();
+    if (virtio_net_send_raw(14u + ip_len) != 0) return -1;
+
+    for (uint32_t spins = 0; spins < 5000000u; spins++) {
+        if (VNET_RX_USED->idx != g_vnet_rx_last_used) {
+            g_vnet_rx_last_used = VNET_RX_USED->idx;
+            const uint8_t *re = g_vnet_rxbuf + VNET_HDR_LEN;
+            if (re[12] == 0x08 && re[13] == 0x00 && re[14 + 9] == 17) {
+                const uint8_t *rd = re + 14 + 20 + 8;
+                if (rd[0] == 0x12 && rd[1] == 0x34) {
+                    uint16_t ancount = (uint16_t)(((uint16_t)rd[6] << 8) | rd[7]);
+                    if (ancount == 0) return -2;
+                    /* Skip question section */
+                    uint32_t off = 12;
+                    while (off < 256 && rd[off] != 0) {
+                        off += (uint32_t)rd[off] + 1u;
+                    }
+                    off += 5; /* null + QTYPE + QCLASS */
+                    /* Parse first answer record */
+                    if ((rd[off] & 0xC0) == 0xC0) off += 2;
+                    else { while (off < 256 && rd[off] != 0) off += (uint32_t)rd[off] + 1u; off += 1; }
+                    uint16_t rdlen = (uint16_t)(((uint16_t)rd[off + 8] << 8) | rd[off + 9]);
+                    if (rdlen == 4) {
+                        for (int i = 0; i < 4; i++) out_ip[i] = rd[off + 10 + i];
+                        return 0;
+                    }
+                }
+            }
+            virtio_net_repost_rx();
+        }
+    }
+    return -3;
+}
+
 #endif /* NET_H */
