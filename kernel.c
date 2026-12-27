@@ -156,11 +156,74 @@ static void wake_secondary_cores(void) {
     for (volatile uint32_t i = 0; i < 50000u; i++) {}
 }
 
+static int starts_with(const char *s, const char *prefix) {
+    while (*prefix) {
+        if (*s++ != *prefix++) return 0;
+    }
+    return 1;
+}
+
+static inline uint64_t read_cntvct(void) {
+    uint64_t v;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
+    return v;
+}
+
+static inline uint64_t read_cntfrq(void) {
+    uint64_t v;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v));
+    return v;
+}
+
 static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, info, store, arena, cores, model, tensors, peek, nf4, ops, gen, halt\n");
+        uart_puts("Commands: help, hw, info, store, save <txt>, load, arena, cores, model, tensors, peek, nf4, ops, bench, gen, halt\n");
+    } else if (starts_with(cmd, "save ")) {
+        const char *txt = cmd + 5;
+        char *dst = (char *)(QEMU_STORE_BASE + sizeof(store_header_t));
+        uint64_t i = 0;
+        while (txt[i] && i < 250) {
+            dst[i] = txt[i];
+            i++;
+        }
+        dst[i] = '\0';
+        store->entry_count = 1;
+        store->used_bytes = sizeof(store_header_t) + i + 1;
+        uart_puts("Saved ");
+        uart_put_dec(i);
+        uart_puts(" bytes to LLMOS001 store.\n");
+    } else if (streq(cmd, "load")) {
+        if (store->entry_count == 0) {
+            uart_puts("Store empty. Use 'save <text>'.\n");
+        } else {
+            const char *src = (const char *)(QEMU_STORE_BASE + sizeof(store_header_t));
+            uart_puts("Stored: ");
+            uart_puts(src);
+            uart_putc('\n');
+        }
+    } else if (streq(cmd, "bench")) {
+        uint64_t jlen = 0;
+        if (neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &jlen) != 0) {
+            uart_puts("Map Neutrino-2 draft at 0x42000000 first.\n");
+            return;
+        }
+        const uint8_t *weights = (const uint8_t *)(NEUTRINO_LOAD_BASE + 1000000ULL);
+        static float x[128];
+        for (uint32_t i = 0; i < 128; i++) x[i] = 0.01f * (float)(i + 1);
+        uint64_t t0 = read_cntvct();
+        volatile float sink = 0.0f;
+        for (uint32_t r = 0; r < 1024; r++) {
+            sink += nf4_dot(weights + (uint64_t)r * 64ULL, x, 128, 0.25f);
+        }
+        uint64_t dt = read_cntvct() - t0;
+        uint64_t freq = read_cntfrq();
+        uint64_t usec = freq ? (dt * 1000000ULL) / freq : 0;
+        uart_puts("NF4 bench: 1024 x 128-elem dot products on real Neutrino-2 bytes in ");
+        uart_put_dec(usec);
+        uart_puts(" us\n");
+        (void)sink;
     } else if (streq(cmd, "hw")) {
         wake_secondary_cores();
         uint64_t vblk = virtio_find_blk();
