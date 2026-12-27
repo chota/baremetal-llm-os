@@ -18,21 +18,26 @@ static const float NF4_LUT[16] = {
  * Dequantize `count` packed NF4 weights (2 weights per byte, low nibble first)
  * using group-128 scale `scale`, and compute the dot product with `x[0..count-1]`.
  */
-static inline float nf4_dot(const uint8_t *packed, const float *x, uint32_t count, float scale) {
+static inline float nf4_dot_lut(const uint8_t *packed, const float *x, uint32_t count,
+                                float scale, const float *lut) {
     float acc = 0.0f;
     uint32_t i = 0;
     for (; i + 1 < count; i += 2) {
         uint8_t byte = packed[i >> 1];
-        float w0 = NF4_LUT[byte & 0x0Fu] * scale;
-        float w1 = NF4_LUT[(byte >> 4) & 0x0Fu] * scale;
+        float w0 = lut[byte & 0x0Fu] * scale;
+        float w1 = lut[(byte >> 4) & 0x0Fu] * scale;
         acc += w0 * x[i] + w1 * x[i + 1];
     }
     if (i < count) {
         uint8_t byte = packed[i >> 1];
-        float w0 = NF4_LUT[byte & 0x0Fu] * scale;
+        float w0 = lut[byte & 0x0Fu] * scale;
         acc += w0 * x[i];
     }
     return acc;
+}
+
+static inline float nf4_dot(const uint8_t *packed, const float *x, uint32_t count, float scale) {
+    return nf4_dot_lut(packed, x, count, scale, NF4_LUT);
 }
 
 #endif /* NF4_H */

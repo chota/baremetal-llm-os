@@ -280,18 +280,23 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
             uart_puts("Map Neutrino-2 draft at 0x42000000 first.\n");
             return;
         }
+        const float *lut = NF4_LUT;
+        uint64_t coff = 0, cnb = 0;
+        if (neutrino_find_tensor((const void *)NEUTRINO_LOAD_BASE, "nf4_centroids", &coff, &cnb) == 0 && cnb >= 64) {
+            lut = (const float *)(NEUTRINO_LOAD_BASE + coff);
+        }
         const uint8_t *weights = (const uint8_t *)(NEUTRINO_LOAD_BASE + 1000000ULL);
         static float x[128];
         for (uint32_t i = 0; i < 128; i++) x[i] = 0.01f * (float)(i + 1);
         uint64_t t0 = read_cntvct();
         volatile float sink = 0.0f;
         for (uint32_t r = 0; r < 1024; r++) {
-            sink += nf4_dot(weights + (uint64_t)r * 64ULL, x, 128, 0.25f);
+            sink += nf4_dot_lut(weights + (uint64_t)r * 64ULL, x, 128, 0.25f, lut);
         }
         uint64_t dt = read_cntvct() - t0;
         uint64_t freq = read_cntfrq();
         uint64_t usec = freq ? (dt * 1000000ULL) / freq : 0;
-        uart_puts("NF4 bench: 1024 x 128-elem dot products on real Neutrino-2 bytes in ");
+        uart_puts("NF4 bench (live Neutrino-2 centroids): 1024 x 128 dot products in ");
         uart_put_dec(usec);
         uart_puts(" us\n");
         (void)sink;
