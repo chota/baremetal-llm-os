@@ -20,6 +20,7 @@
 #include "net.h"
 #include "head.h"
 #include "fermion.h"
+#include "llama2.h"
 
 // QEMU virt PL011 UART0 base address
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
