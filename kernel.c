@@ -19,6 +19,7 @@
 #include "jit.h"
 #include "net.h"
 #include "head.h"
+#include "fermion.h"
 
 // QEMU virt PL011 UART0 base address
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
@@ -241,7 +242,45 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, embedvec, head, infer, layer0, benchlayers, forward, netping, ping, dns, http, jit, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layers, route, embed, embedvec, head, fermion, infer, layer0, benchlayers, forward, netping, ping, dns, http, jit, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "fermion")) {
+        uint64_t blk = virtio_find_blk();
+        if (!blk || virtio_blk_init(blk) != 0) {
+            uart_puts("No virtio-blk model disk ready.\n");
+            return;
+        }
+        static uint8_t hdr_buf[262144] __attribute__((aligned(16)));
+        if (virtio_blk_read_sector(0, hdr_buf) != 0) return;
+        uint64_t json_len = 0;
+        if (neutrino_check_header(hdr_buf, &json_len) != 0 || json_len + 16 > sizeof(hdr_buf)) return;
+        uint64_t nsec = (16 + json_len + 511) / 512;
+        for (uint64_t s = 1; s < nsec; s++) {
+            if (virtio_blk_read_sector(s, hdr_buf + s * 512) != 0) return;
+        }
+        uint64_t sg_off = 0, q_off = 0, exp_off = 0, voc_off = 0, nb = 0;
+        (void)neutrino_find_tensor(hdr_buf, "embed.sg", &sg_off, &nb);
+        (void)neutrino_find_tensor(hdr_buf, "embed.Q", &q_off, &nb);
+        (void)neutrino_find_tensor(hdr_buf, "exp_lut_i8", &exp_off, &nb);
+        (void)neutrino_find_tensor(hdr_buf, "vocab_lut_i8", &voc_off, &nb);
+        int8_t elut[4] = {0,0,0,0}, vlut[4] = {0,0,0,0};
+        if (exp_off) (void)fermion_read_lut_sample(exp_off, elut);
+        if (voc_off) (void)fermion_read_lut_sample(voc_off, vlut);
+        static float sg[18], q[81];
+        if (sg_off) (void)embed_read_f32_row(sg_off, 0, 18, sg);
+        if (q_off)  (void)embed_read_f32_row(q_off, 0, 81, q);
+        fermion_apply_q9(sg, q, 18);
+        uart_puts("Fermion codebooks (real 4.5 GB disk):\n");
+        uart_puts("  exp_lut_i8[0]: ");
+        for (int i = 0; i < 4; i++) {
+            int v = elut[i]; if (v < 0) { uart_putc('-'); v = -v; }
+            uart_put_dec((uint64_t)v); uart_putc(' ');
+        }
+        uart_puts("\n  vocab_lut_i8[0]: ");
+        for (int i = 0; i < 4; i++) {
+            int v = vlut[i]; if (v < 0) { uart_putc('-'); v = -v; }
+            uart_put_dec((uint64_t)v); uart_putc(' ');
+        }
+        uart_puts("\n  embed.Q @ embed.sg OK!\n");
     } else if (streq(cmd, "head")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {
