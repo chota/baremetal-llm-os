@@ -33,19 +33,35 @@ This project doubles as a tiny, single-purpose `no_std` bring-up test harness to
 - [Aurora Silicon](https://github.com/AuroraSilicon) — community-driven bring-up effort for newer Apple Silicon (M3–M6)
 - [Linux Mainline Kernel](https://github.com/torvalds/linux) — upstream ARM64 / Apple Silicon device tree & drivers
 
-## Build & Run
-Requirements: `clang`, `lld` (`ld.lld`), `llvm-objcopy`, `qemu-system-aarch64`.
+## Quick Start on an M5 Mac (Apple Silicon)
 
+### 1. Install build tools (Homebrew)
 ```bash
-make              # Build kernel.elf
-make kernel.bin   # Export raw binary (60 KB, m1n1_entry @ offset 0x800)
+brew install qemu lld
+```
+*(You also need Xcode Command Line Tools for `clang`: `xcode-select --install`.)*
+
+### 2. Clone & build
+```bash
+git clone https://github.com/chota/baremetal-llm-os.git
+cd baremetal-llm-os
+make              # builds kernel.elf
+make kernel.bin   # exports raw 60 KB binary (m1n1_entry @ offset 0x800)
+```
+*(Or download prebuilt `kernel.elf` / `kernel.bin` from the [v0.1.0 Release](https://github.com/chota/baremetal-llm-os/releases/tag/v0.1.0).)*
+
+### 3. Boot in QEMU
+```bash
 make run          # Minimal headless QEMU boot
 make run-model    # Headless + os-store.img + 131 MB draft @ 0x42000000
 make run-fb       # 800x600 graphical window + serial console + draft model
 make run-full     # 800x600 window + os-store.img + 4.5 GB model (virtio-blk)
 ```
-
 *(Exit QEMU with `Ctrl-A` then `X`.)*
+
+### 4. Notes on USB / `m1n1` Staging
+- `kernel.bin` is linked with `m1n1_entry` at exact offset **`0x800`** (MMU disabled, `x0` → `boot_args_t`).
+- For formatting/copying to a USB-C drive on macOS, use `diskutil list` to identify your drive (`/dev/diskN`), then copy `kernel.bin` and your weights safely—or `dd` if writing a concatenated `m1n1` + `kernel.bin` payload.
 
 ## Shell Commands
 | Command | Purpose |
