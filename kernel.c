@@ -7,6 +7,9 @@
 #include "nf4.h"
 #include "virtio_blk.h"
 #include "ops.h"
+#include "arena.h"
+#include "psci.h"
+#include "fdt.h"
 
 // QEMU virt PL011 UART0 base address
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
@@ -21,6 +24,12 @@ static volatile uint32_t *const UART_FR = (uint32_t *)0x09000018;
 
 // Reserved region in QEMU virt RAM for framebuffer (800x600x4 = ~1.9 MiB)
 #define QEMU_FB_BASE       0x4C000000ULL
+
+// NightRun-style zero-alloc KV cache & scratch arena (16 MiB)
+#define QEMU_ARENA_BASE    0x4B000000ULL
+#define QEMU_ARENA_SIZE    (16ULL * 1024ULL * 1024ULL)
+
+static arena_t g_arena;
 
 // Live framebuffer console state (mirrors UART output into the 800x600 window)
 static boot_video_t g_fb;
@@ -128,7 +137,17 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, info, store, model, tensors, peek, nf4, ops, halt\n");
+        uart_puts("Commands: help, info, store, arena, cores, model, tensors, peek, nf4, ops, halt\n");
+    } else if (streq(cmd, "cores")) {
+        uart_puts("Active CPU MPIDR: ");
+        uart_put_dec(read_mpidr());
+        uart_puts(" | PSCI_CPU_ON ready\n");
+    } else if (streq(cmd, "arena")) {
+        uart_puts("Arena @ 0x4B000000 | used: ");
+        uart_put_dec(g_arena.used);
+        uart_puts(" / ");
+        uart_put_dec(g_arena.size);
+        uart_puts(" bytes\n");
     } else if (streq(cmd, "peek")) {
         uint64_t off = 0, nb = 0;
         if (neutrino_find_tensor((const void *)NEUTRINO_LOAD_BASE, "nf4_centroids", &off, &nb) == 0) {
@@ -236,6 +255,7 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
 void kmain(void) {
     volatile store_header_t *store = (volatile store_header_t *)QEMU_STORE_BASE;
     int store_status = store_init(store, QEMU_STORE_SIZE);
+    arena_init(&g_arena, QEMU_ARENA_BASE, QEMU_ARENA_SIZE);
 
     hal_info_t hal = {
         .ram_base   = 0x40000000ULL,
