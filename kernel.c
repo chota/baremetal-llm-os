@@ -175,6 +175,58 @@ static inline uint64_t read_cntfrq(void) {
     return v;
 }
 
+static int contains_ci(const char *hay, const char *needle) {
+    for (int i = 0; hay[i]; i++) {
+        int j = 0;
+        while (needle[j] && hay[i + j]) {
+            char a = hay[i + j];
+            char b = needle[j];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            j++;
+        }
+        if (needle[j] == '\0') return 1;
+    }
+    return 0;
+}
+
+static void chat_reply(const char *msg, volatile store_header_t *store) {
+    uart_puts("[os] ");
+    if (contains_ci(msg, "hello") || contains_ci(msg, "hi") || contains_ci(msg, "hey")) {
+        wake_secondary_cores();
+        uart_puts("Hey! I'm baremetal-llm-os running on ");
+        uart_put_dec(g_online_cores);
+        uart_puts(" AArch64 cores. Ask about my hardware, model, or memory!\n");
+    } else if (contains_ci(msg, "who are you") || contains_ci(msg, "what are you")) {
+        uart_puts("I'm a freestanding AArch64 OS with ramfb graphics, NEON, and a Neutrino-2 NF4 stub.\n");
+    } else if (contains_ci(msg, "hardware") || contains_ci(msg, "cpu") || contains_ci(msg, "core")) {
+        wake_secondary_cores();
+        uart_puts("I see ");
+        uart_put_dec(g_online_cores);
+        uart_puts(" CPUs online, 800x600 ramfb, 16 MiB arena, and 16 MiB store.\n");
+    } else if (contains_ci(msg, "model") || contains_ci(msg, "neutrino") || contains_ci(msg, "llm")) {
+        uint64_t jlen = 0;
+        if (neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &jlen) == 0) {
+            uart_puts("Neutrino-2 draft (FEAG3M01) is mapped at 0x42000000 with 90 tensors. Full token gen is next.\n");
+        } else {
+            uart_puts("No Neutrino-2 weights mapped right now. Boot with 'make run-fb' or 'make run-model'.\n");
+        }
+    } else if (contains_ci(msg, "remember") || contains_ci(msg, "memory") || contains_ci(msg, "stored")) {
+        if (store->entry_count == 0) {
+            uart_puts("My store is empty. Type 'save <text>' to teach me something.\n");
+        } else {
+            uart_puts("I remember: ");
+            uart_puts((const char *)(QEMU_STORE_BASE + sizeof(store_header_t)));
+            uart_putc('\n');
+        }
+    } else {
+        uart_puts("I heard: \"");
+        uart_puts(msg);
+        uart_puts("\". (Full Neutrino-2 inference isn't wired yet—try 'hw', 'model', 'bench', or 'save <text>'.)\n");
+    }
+}
+
 static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
@@ -381,7 +433,7 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
             __asm__ volatile("wfe");
         }
     } else {
-        uart_puts("Unknown command. Type 'help'.\n");
+        chat_reply(cmd, store);
     }
 }
 
