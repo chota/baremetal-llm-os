@@ -13,6 +13,7 @@
 #include "caps.h"
 #include "transformer.h"
 #include "tokenizer.h"
+#include "virtio_net.h"
 
 // QEMU virt PL011 UART0 base address
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
@@ -235,7 +236,22 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layer0, benchlayers, forward, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, toktest, diskread, loadfull, layer0, benchlayers, forward, netping, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "netping")) {
+        uint64_t vnet = virtio_find_net();
+        if (!vnet) {
+            uart_puts("No virtio-net NIC attached.\n");
+            return;
+        }
+        uint8_t mac[6];
+        virtio_net_read_mac(vnet, mac);
+        if (virtio_net_init(vnet) != 0) {
+            uart_puts("virtio-net init failed.\n");
+            return;
+        }
+        int rc = virtio_net_send_arp(mac);
+        uart_puts(rc == 0 ? "TX ARP broadcast (10.0.2.15 -> 10.0.2.2) OK!\n"
+                          : "TX ARP timed out.\n");
     } else if (streq(cmd, "benchlayers")) {
         uint64_t blk = virtio_find_blk();
         if (!blk || virtio_blk_init(blk) != 0) {
