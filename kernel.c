@@ -160,7 +160,51 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, info, store, arena, cores, model, tensors, peek, nf4, ops, halt\n");
+        uart_puts("Commands: help, hw, info, store, arena, cores, model, tensors, peek, nf4, ops, gen, halt\n");
+    } else if (streq(cmd, "hw")) {
+        wake_secondary_cores();
+        uint64_t vblk = virtio_find_blk();
+        uint64_t jlen = 0;
+        int has_model = (neutrino_check_header((const void *)NEUTRINO_LOAD_BASE, &jlen) == 0);
+        uart_puts("=== HARDWARE DISCOVERY ===\n");
+        uart_puts("  CPUs online : ");
+        uart_put_dec(g_online_cores);
+        uart_puts(" (AArch64, NEON+FP enabled, VBAR_EL1 set)\n");
+        uart_puts("  Framebuffer : ");
+        uart_puts(g_fb_ready ? "ramfb 800x600 XRGB8888 @ 0x4C000000\n" : "none\n");
+        uart_puts("  VirtIO-blk  : ");
+        uart_puts(vblk ? "detected @ virtio-mmio\n" : "none\n");
+        uart_puts("  KV Arena    : 16 MiB @ 0x4B000000\n");
+        uart_puts("  Store       : LLMOS001 16 MiB @ 0x41000000\n");
+        uart_puts("  Model RAM   : ");
+        uart_puts(has_model ? "Neutrino-2 draft (FEAG3M01) @ 0x42000000\n" : "not mapped\n");
+    } else if (streq(cmd, "gen")) {
+        /* Tiny bare-metal softmax-weighted autoregressive demo using ops.h */
+        static const char *const VOCAB[8] = {
+            "bare", "metal", "os", "boots", "fast", "with", "local", "ai"
+        };
+        static const float INIT_LOGITS[8] = { 1.2f, 2.5f, 2.1f, 0.9f, 1.8f, 0.5f, 1.4f, 2.8f };
+        float logits[8];
+        for (int i = 0; i < 8; i++) logits[i] = INIT_LOGITS[i];
+        uart_puts("[gen] ");
+        uint64_t seed = 0x1337C0DEULL;
+        for (int step = 0; step < 8; step++) {
+            float probs[8];
+            for (int i = 0; i < 8; i++) {
+                seed = seed * 6364136223846793005ULL + 1ULL;
+                float jitter = (float)((seed >> 58) & 0x1Fu) * 0.08f;
+                probs[i] = logits[i] + jitter;
+            }
+            ops_softmax(probs, 8);
+            int best = 0;
+            for (int i = 1; i < 8; i++) {
+                if (probs[i] > probs[best]) best = i;
+            }
+            uart_puts(VOCAB[best]);
+            uart_putc(' ');
+            logits[best] -= 1.6f; /* repetition penalty */
+        }
+        uart_puts("\n");
     } else if (streq(cmd, "cores")) {
         wake_secondary_cores();
         uart_puts("Online CPUs: ");
