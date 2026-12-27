@@ -235,7 +235,31 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
     if (cmd[0] == '\0') {
         return;
     } else if (streq(cmd, "help")) {
-        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, nf4, ops, bench, gen, halt\n");
+        uart_puts("Commands: help, hw, caps, info, store, save <txt>, load, arena, cores, model, tensors, peek, centroids, mount, diskread, nf4, ops, bench, gen, halt\n");
+    } else if (streq(cmd, "diskread")) {
+        uint64_t blk = virtio_find_blk();
+        if (!blk) {
+            uart_puts("No virtio-blk device attached.\n");
+            return;
+        }
+        if (virtio_blk_init(blk) != 0) {
+            uart_puts("virtio-blk init failed.\n");
+            return;
+        }
+        static uint8_t sec[512] __attribute__((aligned(16)));
+        int rc = virtio_blk_read_sector(0, sec);
+        if (rc == 0) {
+            uart_puts("Read sector 0 OK! First 8 bytes: ");
+            for (int i = 0; i < 8; i++) {
+                char c = (char)sec[i];
+                uart_putc((c >= 32 && c < 127) ? c : '.');
+            }
+            uart_putc('\n');
+        } else {
+            uart_puts("virtio-blk read failed (rc=");
+            uart_put_dec((uint64_t)(-rc));
+            uart_puts(")\n");
+        }
     } else if (streq(cmd, "mount")) {
         tokenizer_view_t tok;
         if (tokenizer_mount((const void *)NEUTRINO_LOAD_BASE, &tok) == 0) {
