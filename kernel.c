@@ -22,9 +22,10 @@
 #include "fermion.h"
 #include "llama2.h"
 
-// QEMU virt PL011 UART0 base address
+// QEMU virt PL011 UART0 base address (disabled when booted via m1n1 on real M5 silicon)
 static volatile uint32_t *const UART_DR = (uint32_t *)0x09000000;
 static volatile uint32_t *const UART_FR = (uint32_t *)0x09000018;
+static int g_uart_enabled = 1;
 
 // Reserved region in QEMU virt RAM (above kernel/stack) for persistent store demo
 #define QEMU_STORE_BASE 0x41000000ULL
@@ -90,8 +91,10 @@ static inline void uart_putc(char c) {
     if (c == '\n') {
         uart_putc('\r');
     }
-    while (*UART_FR & (1u << 5)) {}
-    *UART_DR = (uint32_t)c;
+    if (g_uart_enabled) {
+        while (*UART_FR & (1u << 5)) {}
+        *UART_DR = (uint32_t)c;
+    }
     fb_con_putc(c);
 }
 
@@ -1186,6 +1189,29 @@ static void run_command(const char *cmd, volatile store_header_t *store) {
 }
 
 void kmain(uint64_t boot_args_ptr) {
+    int is_m1n1 = (boot_args_ptr != 0);
+    if (is_m1n1) {
+        g_uart_enabled = 0;
+        const boot_args_t *ba = (const boot_args_t *)boot_args_ptr;
+        g_fb.base    = ba->video.base;
+        g_fb.display = ba->video.display;
+        g_fb.stride  = ba->video.stride;
+        g_fb.width   = ba->video.width;
+        g_fb.height  = ba->video.height;
+        g_fb.depth   = ba->video.depth;
+        if (g_fb.base && g_fb.width && g_fb.height) {
+            g_fb_ready = 1;
+            fb_clear(&g_fb, 0x00121826u);
+            fb_draw_rect(&g_fb, 40, 40, 720, 8, 0x0038BDF8u);
+            fb_draw_text(&g_fb, 40, 70, "BAREMETAL LLM OS", 4, 0x00F8FAFCu);
+            fb_draw_text(&g_fb, 40, 118, "M1N1 / APPLE SILICON MODE", 2, 0x0022C55Eu);
+            fb_draw_text(&g_fb, 40, 154, "QEMU MMIO SKIPPED - SAFE FB ONLY", 2, 0x0094A3B8u);
+        }
+        for (;;) {
+            __asm__ volatile("wfe");
+        }
+    }
+
     volatile store_header_t *store = (volatile store_header_t *)QEMU_STORE_BASE;
     int store_status = store_init(store, QEMU_STORE_SIZE);
     arena_init(&g_arena, QEMU_ARENA_BASE, QEMU_ARENA_SIZE);
@@ -1197,20 +1223,8 @@ void kmain(uint64_t boot_args_ptr) {
         .uart_base  = 0x09000000ULL,
         .store_base = QEMU_STORE_BASE,
         .store_size = QEMU_STORE_SIZE,
-        .is_m1n1    = (boot_args_ptr != 0),
+        .is_m1n1    = 0,
     };
-    if (boot_args_ptr != 0) {
-        const boot_args_t *ba = (const boot_args_t *)boot_args_ptr;
-        hal.ram_base = ba->phys_base;
-        hal.ram_size = ba->mem_size;
-        hal.adt_ptr  = ba->device_tree_ptr;
-        hal.fb.base    = ba->video.base;
-        hal.fb.display = ba->video.display;
-        hal.fb.stride  = ba->video.stride;
-        hal.fb.width   = ba->video.width;
-        hal.fb.height  = ba->video.height;
-        hal.fb.depth   = ba->video.depth;
-    }
     (void)hal;
 
     uart_puts("\n");
