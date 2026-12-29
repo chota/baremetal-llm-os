@@ -55,6 +55,12 @@ m1n1_entry:
     mov     x11, #0
     bl      fb_band
 
+    // Temporary proof-of-life halt: if screen stays green with no reboot,
+    // iBoot successfully entered m1n1_entry at offset 0x800.
+    dsb     sy
+1:  wfe
+    b       1b
+
     // Enable FP/SIMD (NEON) at EL1
     mrs     x1, cpacr_el1
     orr     x1, x1, #(3 << 20)
