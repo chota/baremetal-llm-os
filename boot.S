@@ -55,15 +55,29 @@ m1n1_entry:
     msr     cpacr_el1, x1
     isb
 
-    // Install EL1 exception vector table
-    ldr     x1, =exception_vectors
+    // Install EL1 exception vector table (PC-relative for Apple Silicon DRAM)
+    adrp    x1, exception_vectors
+    add     x1, x1, :lo12:exception_vectors
     msr     vbar_el1, x1
     isb
 
-    // Set up stack pointer
-    ldr     x1, =_stack_top
+    // Set up stack pointer (PC-relative)
+    adrp    x1, _stack_top
+    add     x1, x1, :lo12:_stack_top
     mov     sp, x1
 
+    // Clear BSS (PC-relative)
+    adrp    x1, _bss_start
+    add     x1, x1, :lo12:_bss_start
+    adrp    x2, _bss_end
+    add     x2, x2, :lo12:_bss_end
+m1n1_clear_bss:
+    cmp     x1, x2
+    b.ge    m1n1_enter_kernel
+    str     xzr, [x1], #8
+    b       m1n1_clear_bss
+
+m1n1_enter_kernel:
     // Jump to kmain(boot_args_t *args)
     mov     x0, x19
     bl      kmain
