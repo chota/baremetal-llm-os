@@ -63,9 +63,40 @@ make run-full     # 800x600 window + os-store.img + 4.5 GB model (virtio-blk)
 ```
 *(Exit QEMU with `Ctrl-A` then `X`.)*
 
-### 4. Notes on USB / `m1n1` Staging
-- `kernel.bin` is linked with `m1n1_entry` at exact offset **`0x800`** (MMU disabled, `x0` → `boot_args_t`).
-- For formatting/copying to a USB-C drive on macOS, use `diskutil list` to identify your drive (`/dev/diskN`), then copy `kernel.bin` and your weights safely—or `dd` if writing a concatenated `m1n1` + `kernel.bin` payload.
+### 4. Native USB Disk Staging Guide (M5 Mac)
+
+- **Drive used:** **SanDisk Extreme PRO Dual Drive (256 GB, USB-C + USB-A)** — purchased **December 2026** *(add your purchase price here if desired)*.
+- **Why macOS is installed onto the USB first:** On Apple Silicon, `kmutil configure-boot` refuses to bless an empty APFS volume (`error managing containers`). The USB needs a real macOS OS Container (`Preboot` / `Recovery` / `LocalPolicy`) first.
+
+1. **Format the USB drive as APFS (GUID Partition Map):**
+   ```bash
+   diskutil list external physical                 # verify exact /dev/diskN!
+   diskutil unmountDisk force /dev/diskN
+   diskutil eraseDisk APFS "LLM-OS" GPT /dev/diskN
+   ```
+   Copy `kernel.bin` onto the new volume:
+   ```bash
+   cp kernel.bin /Volumes/LLM-OS/
+   ```
+
+2. **Download the macOS 27.3 (Golden Gate) full installer (~17 GB):**
+   ```bash
+   sudo softwareupdate --fetch-full-installer --full-installer-version 27.3
+   ```
+   > **Always use `sudo`!** Without `sudo`, `softwareupdate` downloads the entire **~17 GB** installer and then fails at the end with `PKInstallErrorDomain Code=100: "Authorization is required to install the packages."`, forcing you to re-download the entire thing again.
+
+3. **Install macOS onto the SanDisk drive:**
+   - Open `/Applications/Install macOS 27 Golden Gate.app`.
+   - When selecting a destination disk, click **Show All Disks** so the external USB volume appears.
+   - Select **`LLM-OS`** (SanDisk) and let the installer run *(projected ~54 minutes in our run)*.
+
+4. **Bless `kernel.bin` in macOS Recovery:**
+   - Shut down, hold the Power button → **Options** → **Terminal**.
+   - Run:
+     ```bash
+     kmutil configure-boot -c /Volumes/LLM-OS/kernel.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v /Volumes/LLM-OS
+     ```
+   - Confirm **Permissive Security** when prompted, reboot, hold Power, and select **`LLM-OS`**.
 
 ## Shell Commands
 | Command | Purpose |
