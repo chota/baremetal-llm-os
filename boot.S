@@ -49,6 +49,12 @@ m1n1_entry:
     // Save boot_args_t pointer (x0) in callee-saved x19
     mov     x19, x0
 
+    // Checkpoint 1 (GREEN band, row 0): entered m1n1_entry
+    movz    w10, #0xFF00
+    movk    w10, #0xFF00, lsl #16   // 0xFF00FF00 (green)
+    mov     x11, #0
+    bl      fb_band
+
     // Enable FP/SIMD (NEON) at EL1
     mrs     x1, cpacr_el1
     orr     x1, x1, #(3 << 20)
@@ -78,10 +84,51 @@ m1n1_clear_bss:
     b       m1n1_clear_bss
 
 m1n1_enter_kernel:
+    // Checkpoint 2 (BLUE band, row 64): stack + BSS ok
+    movz    w10, #0x00FF
+    movk    w10, #0xFF00, lsl #16   // 0xFF0000FF (blue)
+    mov     x11, #64
+    bl      fb_band
+
+    // Checkpoint 3 (YELLOW band, row 128): jumping to kmain
+    movz    w10, #0xFF00
+    movk    w10, #0xFFFF, lsl #16   // 0xFFFFFF00 (yellow)
+    mov     x11, #128
+    bl      fb_band
+
     // Jump to kmain(boot_args_t *args)
     mov     x0, x19
     bl      kmain
     b       halt
+
+/*
+ * Stackless framebuffer band painter for Apple Silicon bring-up.
+ * Inputs:
+ *   x19 = boot_args_t * (physical address; ignored if 0)
+ *   w10 = 32-bit ARGB color
+ *   x11 = starting row
+ * Clobbers: x12-x15
+ */
+fb_band:
+    cbz     x19, 3f
+    ldr     x12, [x19, #0x28]       // video.base
+    cbz     x12, 3f
+    ldr     x13, [x19, #0x38]       // video.stride
+    cbz     x13, 3f
+    madd    x12, x11, x13, x12      // fb + row * stride
+    mov     x14, #48                // 48 rows tall
+1:
+    mov     x15, x12                // current row ptr
+    mov     x11, #512               // 512 pixels wide
+2:
+    str     w10, [x15], #4
+    subs    x11, x11, #1
+    b.ne    2b
+    add     x12, x12, x13
+    subs    x14, x14, #1
+    b.ne    1b
+3:
+    ret
 
 .global secondary_entry
 secondary_entry:
@@ -103,6 +150,12 @@ exception_vectors:
     .endr
 
 fault_entry:
+    // Checkpoint 4 (RED band, row 192): EL1 fault taken
+    movz    w10, #0x0000
+    movk    w10, #0xFFFF, lsl #16   // 0xFFFF0000 (red)
+    mov     x11, #192
+    bl      fb_band
+
     mrs     x0, esr_el1
     mrs     x1, elr_el1
     bl      fault_handler
