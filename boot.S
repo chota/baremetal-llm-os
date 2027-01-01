@@ -46,6 +46,12 @@ halt:
 .balign 0x800
 .global m1n1_entry
 m1n1_entry:
+    // Minimal proof-of-life test: halt BEFORE touching x0, memory, or framebuffer.
+    // Black screen (no reboot) = iBoot entered m1n1_entry at 0x800 cleanly.
+    // Reboot loop = iBoot reset before executing instruction #1 at 0x800.
+0:  wfe
+    b       0b
+
     // Save boot_args_t pointer (x0) in callee-saved x19
     mov     x19, x0
 
