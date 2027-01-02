@@ -98,6 +98,18 @@ make run-full     # 800x600 window + os-store.img + 4.5 GB model (virtio-blk)
      ```
    - Confirm **Permissive Security** when prompted, reboot, hold Power, and select **`LLM-OS`**.
 
+#### M5 Hardware Bring-Up Status (Dec 2026 – Jan 2027)
+- **What worked:**
+  - Installed macOS 27.3 Golden Gate onto the 256 GB SanDisk Extreme PRO Dual Drive (renamed **`LLM5OS`**, `vuid: CB2AE5BD-F46A-44AD-9068-4BFD98D7AB9E`, Volume Owner `Yes`).
+  - Set `Security Mode: Permissive` (`smb0 && smb1: 1`) and installed custom boot objects via `kmutil configure-boot` cleanly after the fresh install.
+  - Confirmed `m1n1_entry` sits at exact binary offset `0x800` (`2048`) via `nm kernel.elf`.
+  - Workaround if `kmutil configure-boot` reports `Could not open admin user list` in Recovery: run `diskutil apfs updatePreboot "/Volumes/LLM5OS"`, mount the USB's own `Preboot` slice (`diskutil list external`), and copy `AdminUserRecoveryInfo.plist` from `/Volumes/Preboot/<vuid>/var/db/` to `/System/Volumes/iSCPreboot/<vuid>/var/db/`.
+  - **PR #1** (`fix/m1n1-pic-entry`): replaced absolute `0x40000000` `ldr =` addresses in `m1n1_entry` with PC-relative `adrp`/`add` and added a PC-relative `.bss` clear loop.
+- **Current stumbling block (decisive finding):**
+  - Even with a bare **`0: wfe; b 0b`** infinite loop as the very first instruction of `m1n1_entry` at offset `0x800` (zero register, memory, stack, or framebuffer access), the M5 **still reboot-loops**.
+  - This confirms the reset happens **before instruction #1 executes** — in the iBoot / `kmutil configure-boot --raw --entry-point 2048` handoff/wrapper contract, not in `kernel.c` or `boot_args_t`.
+  - **Next step:** stop iterating on `kmutil --raw` blind boots and move to a proper **Apple Silicon Mach-O** (`m1n1.macho`) boot object instead of `--raw`. Continue day-to-day kernel and LLM development in QEMU (`make run` / `make run-fb`).
+
 ## Shell Commands
 | Command | Purpose |
 | --- | --- |
