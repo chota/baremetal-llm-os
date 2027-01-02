@@ -1,7 +1,7 @@
 CC      := clang
 LD      := ld.lld
 OBJCOPY := /opt/homebrew/opt/llvm/bin/llvm-objcopy
-CFLAGS  := --target=aarch64-none-elf -ffreestanding -nostdlib -mstrict-align -O2 -Wall -Wextra
+CFLAGS  := --target=aarch64-none-elf -ffreestanding -nostdlib -mstrict-align -fPIE -O2 -Wall -Wextra
 MODEL   := /Users/cghota/.fermion/models/neutrino-2-draft-mac-v4.weights
 FULL_MODEL := /Users/cghota/.fermion/models/neutrino-2-mac.weights
 DISK    := os-store.img
