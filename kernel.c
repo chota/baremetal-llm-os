@@ -1192,20 +1192,28 @@ void kmain(uint64_t boot_args_ptr) {
     int is_m1n1 = (boot_args_ptr != 0);
     if (is_m1n1) {
         g_uart_enabled = 0;
-        const boot_args_t *ba = (const boot_args_t *)boot_args_ptr;
-        g_fb.base    = ba->video.base;
-        g_fb.display = ba->video.display;
-        g_fb.stride  = ba->video.stride;
-        g_fb.width   = ba->video.width;
-        g_fb.height  = ba->video.height;
-        g_fb.depth   = ba->video.depth;
-        if (g_fb.base && g_fb.width && g_fb.height) {
-            g_fb_ready = 1;
-            fb_clear(&g_fb, 0x00121826u);
+        // m1n1 passes an FDT (big-endian magic 0xd00dfeed -> 0xedfe0dd0 LE)
+        // when booting a Linux ARM64 Image header, NOT an XNU boot_args_t.
+        // Do not dereference an FDT as boot_args_t or fb_clear() will fault.
+        uint32_t magic = *(const uint32_t *)boot_args_ptr;
+        if (magic != 0xedfe0dd0u) {
+            const boot_args_t *ba = (const boot_args_t *)boot_args_ptr;
+            g_fb.base    = ba->video.base;
+            g_fb.display = ba->video.display;
+            g_fb.stride  = ba->video.stride;
+            g_fb.width   = ba->video.width;
+            g_fb.height  = ba->video.height;
+            g_fb.depth   = ba->video.depth;
+            if (g_fb.base && g_fb.width && g_fb.width <= 8192 &&
+                g_fb.height && g_fb.height <= 8192 &&
+                g_fb.depth == 32 && g_fb.stride >= g_fb.width * 4) {
+                g_fb_ready = 1;
+                fb_clear(&g_fb, 0x00121826u);
             fb_draw_rect(&g_fb, 40, 40, 720, 8, 0x0038BDF8u);
             fb_draw_text(&g_fb, 40, 70, "BAREMETAL LLM OS", 4, 0x00F8FAFCu);
             fb_draw_text(&g_fb, 40, 118, "M1N1 / APPLE SILICON MODE", 2, 0x0022C55Eu);
-            fb_draw_text(&g_fb, 40, 154, "QEMU MMIO SKIPPED - SAFE FB ONLY", 2, 0x0094A3B8u);
+                fb_draw_text(&g_fb, 40, 154, "QEMU MMIO SKIPPED - SAFE FB ONLY", 2, 0x0094A3B8u);
+            }
         }
         for (;;) {
             __asm__ volatile("wfe");
