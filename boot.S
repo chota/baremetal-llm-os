@@ -1,6 +1,22 @@
 .section .text.boot
 .global _start
 
+/*
+ * 64-byte Linux ARM64 Image header (offset 0x00..0x3F) so m1n1/src/payload.c
+ * detects the payload via magic "ARM\x64" at offset 0x38 and jumps to m1n1_entry.
+ */
+_image_header:
+    b       m1n1_entry              // 0x00: code0 (jump to m1n1_entry)
+    .long   0                       // 0x04: code1
+    .quad   0                       // 0x08: text_offset
+    .quad   _bss_end - _image_header // 0x10: image_size
+    .quad   0                       // 0x18: flags
+    .quad   0                       // 0x20: res2
+    .quad   0                       // 0x28: res3
+    .quad   0                       // 0x30: res4
+    .ascii  "ARM\x64"               // 0x38: magic
+    .long   0                       // 0x3C: res5
+
 _start:
     // Only run on primary core (MPIDR_EL1 affinity == 0)
     mrs     x0, mpidr_el1
