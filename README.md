@@ -98,17 +98,17 @@ make run-full     # 800x600 window + os-store.img + 4.5 GB model (virtio-blk)
      ```
    - Confirm **Permissive Security** when prompted, reboot, hold Power, and select **`LLM-OS`**.
 
-#### M5 Hardware Bring-Up Status (Dec 2026)
+#### M5 Hardware Bring-Up Status (Dec 2026 – Jan 2027)
 - **What worked:**
-  - Installed macOS 27.3 Golden Gate onto the 256 GB SanDisk Extreme PRO Dual Drive (`LLM-OS`, `vuid: 44E3817E-80A7-43A3-8847-EA76F55002D9`).
-  - Set `Security Mode: Permissive` (`smb0 && smb1: 1`) and confirmed `chrishota` is a Volume Owner (`diskutil apfs listUsers`).
+  - Installed macOS 27.3 Golden Gate onto the 256 GB SanDisk Extreme PRO Dual Drive (renamed **`LLM5OS`**, `vuid: CB2AE5BD-F46A-44AD-9068-4BFD98D7AB9E`, Volume Owner `Yes`).
+  - Set `Security Mode: Permissive` (`smb0 && smb1: 1`) and installed custom boot objects via `kmutil configure-boot` cleanly after the fresh install.
   - Confirmed `m1n1_entry` sits at exact binary offset `0x800` (`2048`) via `nm kernel.elf`.
-  - Workaround for `Could not open admin user list` in Recovery: run `diskutil apfs updatePreboot /Volumes/LLM-OS`, mount the USB's own `Preboot` slice (`diskutil list external` — shifts across reboots, e.g., `disk5s4`/`disk7s4`), copy `AdminUserRecoveryInfo.plist` from `/Volumes/Preboot/<vuid>/var/db/` to `/System/Volumes/iSCPreboot/<vuid>/var/db/`, and then run `kmutil configure-boot`. This succeeded once (`installing boot object... done.`, installing `coih: 0938CB4F...`).
-  - **PR #1** (`fix/m1n1-pic-entry`, `f1640f1`): replaced absolute `0x40000000` `ldr =` addresses in `m1n1_entry` with PC-relative `adrp`/`add`, added a PC-relative `.bss` clear loop, and added stackless framebuffer color-band checkpoints + a temporary halt-after-Green proof-of-life test.
-- **Current stumbling block:**
-  - Booting the initial `kernel.bin` resulted in a **black screen + reboot loop**.
-  - Re-running `kmutil configure-boot` (or `bputil -n -v <vuid>`) in `one true recoveryOS` now fails with `LocalAuthentication Code=-1 "User not found"` (`OS Pairing Status: Not Paired`), even after `updatePreboot` and copying `AllUsersInfo.plist` / `CryptoUserInfo.plist`.
-  - **Next single-Mac step:** check **Recovery → Utilities → Startup Security Utility** for `LLM-OS` (or re-pair/re-install `LLM-OS` later) to clear the unpaired credential error, install PR #1 (`f1640f1`), and observe whether the Green framebuffer band holds on screen. Continue day-to-day development in QEMU (`make run` / `make run-fb`).
+  - Workaround if `kmutil configure-boot` reports `Could not open admin user list` in Recovery: run `diskutil apfs updatePreboot "/Volumes/LLM5OS"`, mount the USB's own `Preboot` slice (`diskutil list external`), and copy `AdminUserRecoveryInfo.plist` from `/Volumes/Preboot/<vuid>/var/db/` to `/System/Volumes/iSCPreboot/<vuid>/var/db/`.
+  - **PR #1** (`fix/m1n1-pic-entry`): replaced absolute `0x40000000` `ldr =` addresses in `m1n1_entry` with PC-relative `adrp`/`add` and added a PC-relative `.bss` clear loop.
+- **Current stumbling block (decisive finding):**
+  - Even with a bare **`0: wfe; b 0b`** infinite loop as the very first instruction of `m1n1_entry` at offset `0x800` (zero register, memory, stack, or framebuffer access), the M5 **still reboot-loops**.
+  - This confirms the reset happens **before instruction #1 executes** — in the iBoot / `kmutil configure-boot --raw --entry-point 2048` handoff/wrapper contract, not in `kernel.c` or `boot_args_t`.
+  - **Next step:** stop iterating on `kmutil --raw` blind boots and move to a proper **Apple Silicon Mach-O** (`m1n1.macho`) boot object instead of `--raw`. Continue day-to-day kernel and LLM development in QEMU (`make run` / `make run-fb`).
 
 ## Shell Commands
 | Command | Purpose |
